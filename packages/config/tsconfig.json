@@ -1,5 +1,0 @@
-{
-  "extends": "@repo/typescript/base.json",
-  "include": ["src", "*.ts"],
-  "exclude": ["node_modules"]
-}
