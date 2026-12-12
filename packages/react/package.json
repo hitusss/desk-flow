@@ -1,0 +1,10 @@
+{
+  "name": "@desk-flow/react",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": { "typecheck": "tsc" },
+  "dependencies": { "@desk-flow/core": "workspace:*" },
+  "peerDependencies": { "react": "^19.2.0" },
+  "devDependencies": { "@types/react": "~19.2.0" }
+}

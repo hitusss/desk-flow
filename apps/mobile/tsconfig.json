@@ -1,0 +1,1 @@
+{"extends":"../../tsconfig.base.json","compilerOptions":{"types":["react","react-native"],"customConditions":["react-native"]},"include":["index.ts","App.tsx","src","uniwind-types.d.ts"]}

@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "Desk Flow",
+    "slug": "desk-flow",
+    "version": "0.1.0",
+    "scheme": "deskflow",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "ios": {"bundleIdentifier":"com.deskflow.control","supportsTablet":true},
+    "android": {
+      "package": "com.deskflow.control",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "monochromeImage": "./assets/adaptive-monochrome.png",
+        "backgroundColor": "#154436"
+      }
+    },
+    "plugins": [["react-native-ble-plx", {
+      "isBackgroundEnabled": false,
+      "neverForLocation": true,
+      "bluetoothAlwaysPermission": "Allow Desk Flow to find and control your standing desk."
+    }], "expo-notifications"],
+    "platforms": ["ios", "android"]
+  }
+}

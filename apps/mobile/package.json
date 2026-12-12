@@ -1,0 +1,39 @@
+{
+  "name": "@desk-flow/mobile",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "dev": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "typecheck": "tsc",
+    "build": "expo export --platform android --platform ios --output-dir dist"
+  },
+  "dependencies": {
+    "@desk-flow/controllers": "workspace:*",
+    "@desk-flow/core": "workspace:*",
+    "@desk-flow/react": "workspace:*",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@rn-primitives/slot": "^1.5.2",
+    "base64-js": "^1.5.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "expo": "~55.0.32",
+    "expo-dev-client": "~55.0.41",
+    "expo-keep-awake": "~55.0.8",
+    "expo-notifications": "~55.0.27",
+    "expo-status-bar": "~55.0.0",
+    "expo-system-ui": "~55.0.22",
+    "react": "19.2.0",
+    "react-native": "0.83.10",
+    "react-native-ble-plx": "3.5.1",
+    "react-native-safe-area-context": "~5.6.2",
+    "tailwind-merge": "^3.5.0",
+    "uniwind": "^1.14.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.2.0",
+    "babel-preset-expo": "~55.0.25",
+    "tailwindcss": "^4.3.0"
+  }
+}

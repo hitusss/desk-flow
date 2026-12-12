@@ -1,0 +1,3 @@
+[install]
+# Keep Expo's native modules single-instanced across the workspace.
+linker = "hoisted"

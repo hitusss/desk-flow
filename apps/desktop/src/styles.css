@@ -1,0 +1,75 @@
+@import 'tailwindcss';
+
+/* Caffeine by tweakcn, mapped to Desk Flow's UI roles. */
+@theme {
+  --color-canvas: oklch(0.9821 0 0);
+  --color-panel: oklch(0.9911 0 0);
+  --color-ink: oklch(0.2435 0 0);
+  --color-subtle: oklch(0.5032 0 0);
+  --color-line: oklch(0.8822 0 0);
+  --color-input-line: oklch(0.8822 0 0);
+  --color-muted: oklch(0.9521 0 0);
+  --color-control: oklch(0.9911 0 0);
+  --color-accent: oklch(0.4341 0.0392 41.9938);
+  --color-accent-hover: oklch(0.385 0.0392 41.9938);
+  --color-accent-ink: #fff;
+  --color-soft-accent: oklch(0.92 0.0651 74.3695);
+  --color-soft-ink: oklch(0.3499 0.0685 40.8288);
+  --color-track: oklch(0.931 0 0);
+  --color-timer: oklch(0.9521 0 0);
+  --color-warning: #9c3025;
+  --color-warning-bg: #fce9e7;
+  --color-warning-hover: #f7dad5;
+  --color-warning-line: #f0c4bd;
+  --color-scrim: rgb(0 0 0 / 45%);
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 10%), 0 1px 2px -1px rgb(0 0 0 / 10%);
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-canvas: oklch(0.1776 0 0);
+    --color-panel: oklch(0.2134 0 0);
+    --color-ink: oklch(0.9491 0 0);
+    --color-subtle: oklch(0.7699 0 0);
+    --color-line: oklch(0.2351 0.0115 91.7467);
+    --color-input-line: oklch(0.4017 0 0);
+    --color-muted: oklch(0.252 0 0);
+    --color-control: oklch(0.2134 0 0);
+    --color-accent: oklch(0.9247 0.0524 66.1732);
+    --color-accent-hover: oklch(0.881 0.0524 66.1732);
+    --color-accent-ink: oklch(0.2029 0.024 200.1962);
+    --color-soft-accent: oklch(0.3163 0.019 63.6992);
+    --color-soft-ink: oklch(0.9247 0.0524 66.1732);
+    --color-track: oklch(0.285 0 0);
+    --color-timer: oklch(0.252 0 0);
+    --color-warning: #ffb4a9;
+    --color-warning-bg: #39221f;
+    --color-warning-hover: #492824;
+    --color-warning-line: #58332e;
+    --color-scrim: rgb(0 0 0 / 65%);
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: light dark;
+  }
+  body {
+    @apply m-0 bg-canvas text-ink antialiased;
+  }
+  button:not(:disabled) {
+    @apply cursor-pointer;
+  }
+  input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+}
+
+.eyebrow {
+  @apply text-[11px] font-semibold tracking-wider text-subtle uppercase;
+}

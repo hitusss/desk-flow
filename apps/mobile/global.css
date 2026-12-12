@@ -1,0 +1,49 @@
+@import 'tailwindcss';
+@import 'uniwind';
+
+/* sRGB equivalents of tweakcn's Caffeine palette for React Native. */
+@theme {
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+}
+
+@layer theme {
+  :root {
+    @variant light {
+      --color-canvas: #f9f9f9;
+      --color-panel: #fcfcfc;
+      --color-ink: #202020;
+      --color-subtle: #646464;
+      --color-line: #d8d8d8;
+      --color-input-line: #d8d8d8;
+      --color-muted: #efefef;
+      --color-control: #fcfcfc;
+      --color-accent: #644a40;
+      --color-accent-ink: #ffffff;
+      --color-soft-accent: #ffdfb5;
+      --color-soft-ink: #582d1d;
+      --color-track: #e8e8e8;
+      --color-warning: #9c3025;
+      --color-warning-bg: #fce9e7;
+    }
+
+    @variant dark {
+      --color-canvas: #111111;
+      --color-panel: #191919;
+      --color-ink: #eeeeee;
+      --color-subtle: #b4b4b4;
+      --color-line: #201e18;
+      --color-input-line: #484848;
+      --color-muted: #222222;
+      --color-control: #191919;
+      --color-accent: #ffe0c2;
+      --color-accent-ink: #081a1b;
+      --color-soft-accent: #393028;
+      --color-soft-ink: #ffe0c2;
+      --color-track: #2a2a2a;
+      --color-warning: #ffb4a9;
+      --color-warning-bg: #39221f;
+    }
+  }
+}
