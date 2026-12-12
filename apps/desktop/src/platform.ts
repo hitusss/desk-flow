@@ -1,4 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { emit, listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { createBar } from './bar';
+import { desktopLifecycle } from './lifecycle';
 import { createController, io, LIBRARY_STORAGE_KEY } from '@desk-flow/core';
 import { createBluetoothAdapter } from '@desk-flow/controllers';
 import { createSimulator } from '@desk-flow/controllers/simulator';
@@ -35,6 +39,45 @@ export const controller = createController(
     write: async (value) => localStorage.setItem(LIBRARY_STORAGE_KEY, value),
   },
   notifyFlow,
+  isTauri() ? (ms) => invoke<void>('desk_delay', { ms }) : undefined,
+);
+
+export const lifecycle = desktopLifecycle(
+  controller,
+  isTauri() ? async () => !(await getCurrentWindow().isVisible()) : undefined,
 );
 
 if (import.meta.env.DEV && !isTauri()) controller.setSimulated(true);
+
+async function connectBar() {
+  if (!(await invoke<boolean>('bar_start'))) return;
+  const bar = createBar(controller);
+  const unlisten = await listen<string>('bar-command', ({ payload }) => void bar.dispatch(payload));
+  let previous = '';
+  function publish() {
+    const state = bar.state();
+    const serialized = JSON.stringify(state);
+    if (serialized === previous) return;
+    previous = serialized;
+    void emit('bar-state', state).catch(console.error);
+  }
+  const unsubscribe = controller.subscribe(publish);
+  publish();
+  import.meta.hot?.dispose(() => {
+    unlisten();
+    unsubscribe();
+  });
+}
+
+if (isTauri()) {
+  void connectBar().catch(console.error);
+  const stop = listen('tray-stop', () => void controller.stop());
+  const quit = listen('tray-quit', async () => {
+    await lifecycle.quit();
+    await invoke('quit_ready');
+  });
+  import.meta.hot?.dispose(async () => {
+    (await stop)();
+    (await quit)();
+  });
+}

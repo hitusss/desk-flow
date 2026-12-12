@@ -51,10 +51,34 @@ On mobile, use a physical device and a native development build. Expo Go doesn't
 
 ## Running flows
 
-- Keep the app in the foreground. Backgrounding pauses the flow; returning doesn't restart it automatically.
+- **Windows, macOS and Linux:** Close the window to keep Desk Flow running in the system tray (menu bar on macOS). Flows can still move the desk while the window is closed. Use **Show Desk Flow** or launch the app again to reopen it. The tray menu also lets you stop the desk and pause a flow, or **Quit Desk Flow** to disconnect and exit.
+- **Browser and mobile:** Backgrounding pauses the flow; returning doesn't restart it automatically.
 - **Pause** preserves the remaining time. **Resume** returns the desk to the step's target height, if set, before continuing. **End** exits the flow and restores manual control.
 - Enable flow notifications for step changes and completion alerts.
 - Flows and saved positions stay local to each device and are stored separately for each desk. The simulator has its own library.
+
+## Omarchy bar widget
+
+The [Desk Flow widget](apps/omarchy/hitusss.desk-flow) controls the native Linux app. Install the desktop prerequisites above, then run these commands from the repository root:
+
+```sh
+bun run --filter @desk-flow/desktop tauri build --no-bundle
+install -Dm755 apps/desktop/src-tauri/target/release/desk-flow ~/.local/bin/desk-flow
+mkdir -p ~/.config/omarchy/plugins
+cp -R apps/omarchy/hitusss.desk-flow ~/.config/omarchy/plugins/
+omarchy-shell shell reloadPlugins
+omarchy bar put hitusss.desk-flow --section right
+```
+
+If the bar still shows old labels after updating the plugin, run `omarchy restart shell` to clear cached widget code.
+
+Click the desk icon → **Open Desk Flow**, then connect your desk and save positions or flows in the app. Restart the app if it was already running when you installed the widget. You can then close the window to the tray and keep using the widget.
+
+- Use **−** and **+** to adjust the target by 1 cm, then **Move**. Selecting a saved position under **Desk** moves the desk immediately.
+- Under **Flow**, optionally enable **Loop flow**, then select a flow to start it. The bar shows the step countdown. Open the widget to pause, resume or end the flow.
+- **Right-click the desk icon** or select **Stop** to interrupt movement and pause a running flow.
+
+When the plugin is installed, the app opens `$XDG_RUNTIME_DIR/desk-flow.sock`. Other processes running as your user can also read desk status and send controls. To remove the integration, run `omarchy plugin remove hitusss.desk-flow` and restart Desk Flow.
 
 ## Development
 
@@ -64,14 +88,14 @@ The [Tauri desktop app](apps/desktop) and [Expo mobile app](apps/mobile) share t
 - [`packages/controllers`](packages/controllers) — Bluetooth controller detection, the IDÅSEN protocol, and the development simulator.
 - [`packages/react`](packages/react) — React hooks for controller state and notification permissions.
 
-Run the workspace checks and the separate Rust check used by [CI](.github/workflows/check.yml):
+Run the workspace checks and the separate Rust check used by [CI](.github/workflows/check.yml) on Linux, macOS and Windows:
 
 ```sh
 bun run check  # Type checks, tests, Vite build, and Expo exports
 cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-The Rust check requires the desktop prerequisites. To run just the shared package tests, use `bun run test`.
+The Rust check requires the desktop prerequisites. To run the shared package and desktop widget tests, use `bun run test`.
 
 ## License
 

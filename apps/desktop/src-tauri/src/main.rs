@@ -232,11 +232,35 @@ async fn ble_disconnect(state: State<'_, BleState>) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+mod bar;
+mod tray;
+
+#[tauri::command]
+async fn bar_start(_app: tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    return bar::start(_app).map_err(|error| error.to_string());
+    #[cfg(not(target_os = "linux"))]
+    Ok(false)
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::show(app)
+        }))
         .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            if let Err(error) = tray::install(app) {
+                eprintln!("Could not set up Desk Flow tray: {error}");
+            }
+            Ok(())
+        })
         .manage(BleState::default())
         .invoke_handler(tauri::generate_handler![
+            bar_start,
+            tray::desk_delay,
+            tray::quit_ready,
             ble_scan,
             ble_connect,
             ble_read,
@@ -244,6 +268,12 @@ fn main() {
             ble_is_connected,
             ble_disconnect
         ])
-        .run(tauri::generate_context!())
-        .expect("could not start Desk Flow");
+        .build(tauri::generate_context!())
+        .expect("could not start Desk Flow")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::show(_app);
+            }
+        });
 }

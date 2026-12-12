@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock';
+import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 import { attempt, checkCancelled, io, messageOf, MoveCancelled, withinLimits } from './desk';
 import type { DeskAdapter, DeskLink, DeskProfile, Device, Position } from './desk';
@@ -35,6 +37,7 @@ export function createController(
   adapters: { real: DeskAdapter; simulator?: DeskAdapter },
   storage: Storage,
   onFlowEvent?: (event: FlowEvent) => void | Promise<void>,
+  delay?: (ms: number) => Promise<void>,
 ) {
   let adapter = adapters.real;
   let link: DeskLink | null = null;
@@ -91,6 +94,15 @@ export function createController(
   async function deskTask(busy: Busy, effect: Effect.Effect<void, Error>) {
     update({ busy, error: null });
     try {
+      // A native clock keeps both flow ticks and the adapter's movement keep-alives
+      // independent of browser timer throttling when the desktop window is hidden.
+      if (delay) {
+        effect = Effect.updateService(effect, Clock.Clock, (clock) => {
+          const native: Clock.Clock = Object.create(clock);
+          native.sleep = (duration) => Effect.promise(() => delay(Math.ceil(Duration.toMillis(duration))));
+          return native;
+        });
+      }
       await Effect.runPromise(effect);
     } catch (error) {
       if (!(error instanceof MoveCancelled)) showError(error);

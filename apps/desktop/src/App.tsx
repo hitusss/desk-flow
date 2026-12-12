@@ -18,7 +18,7 @@ import { formatDuration, formatTime, messageOf, parseHeight, toDraft } from '@de
 import type { FlowDraft, Snapshot } from '@desk-flow/core';
 import { useDeskFlow, useNotificationPermission } from '@desk-flow/react';
 import { notificationPermissions } from './notifications';
-import { controller } from './platform';
+import { controller, lifecycle } from './platform';
 import { FlowEditor } from './FlowEditor';
 import { Button, Card, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from './ui';
 import { SavedPositions } from './SavedPositions';
@@ -28,8 +28,8 @@ import { HoldControls } from './HoldControls';
 export function App() {
   const state = useDeskFlow(controller);
   useEffect(() => {
-    const visibility = () => controller.setForeground(document.visibilityState === 'visible');
-    const hide = () => controller.setForeground(false);
+    const visibility = () => lifecycle.visibility(document.visibilityState === 'visible');
+    const hide = lifecycle.unload;
     visibility();
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('pagehide', hide);
@@ -244,7 +244,7 @@ function Workspace({ state }: { state: Snapshot }) {
                     <p className="mt-3 text-xs text-subtle">
                       {state.simulated
                         ? 'Simulator only. No physical movement.'
-                        : 'The desk only moves on steps with a height. Keep its path clear.'}
+                        : 'Flows can move your desk even after you close the window. Keep its path clear.'}
                     </p>
                   </div>
                   <div className="p-5 sm:px-6">

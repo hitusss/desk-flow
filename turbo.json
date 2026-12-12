@@ -4,6 +4,11 @@
     "build": { "dependsOn": ["^typecheck"], "outputs": ["dist/**"] },
     "typecheck": { "dependsOn": ["^typecheck"], "outputs": [] },
     "test": { "dependsOn": ["^typecheck"], "outputs": [] },
+    "@desk-flow/desktop#test": {
+      "dependsOn": ["^typecheck"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/omarchy/**"],
+      "outputs": []
+    },
     "dev": { "cache": false, "persistent": true }
   }
 }

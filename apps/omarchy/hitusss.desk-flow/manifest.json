@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "hitusss.desk-flow",
+  "name": "Desk Flow",
+  "version": "1.0.0",
+  "author": "hitusss",
+  "description": "Adjust a standing desk and run saved flows with Desk Flow.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Desk Flow",
+    "description": "Desk height, saved positions and flow controls",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
