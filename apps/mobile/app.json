@@ -13,7 +13,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-foreground.png",
         "monochromeImage": "./assets/adaptive-monochrome.png",
-        "backgroundColor": "#154436"
+        "backgroundColor": "#4f3d34"
       }
     },
     "plugins": [["react-native-ble-plx", {
