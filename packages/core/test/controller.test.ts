@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Effect from 'effect/Effect';
-import { checkCancelled, createController, fromDraft, io, toDraft } from '../src';
-import type { Controller, DeskAdapter, Flow, FlowEvent, Storage } from '../src';
+import { checkCancelled, createController, DeskAdapter, fromDraft, io, toDraft } from '../src';
+import type { Controller, Flow, FlowEvent, Storage } from '../src';
 
 const flow: Flow = {
   id: 'my-flow',
@@ -32,18 +32,22 @@ function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
   let release: (() => void) | null = null;
   let blocked: Promise<void> | null = null;
   let error: Error | null = null;
-  const real: DeskAdapter = {
-    scan: Effect.succeed([
+  const real = new DeskAdapter(
+    Effect.succeed([
       { id: 'desk', name: 'Desk nearby' },
       { id: 'another', name: 'Other desk' },
     ]),
-    connect: () =>
+    () =>
       Effect.sync(() => {
         connected = true;
       }).pipe(
         Effect.map(() => ({
-          profile: { controller: 'Test controller', limits: { min: 62, max: 120 } },
-          link: {
+          controller: 'Test controller',
+          readLimits: Effect.succeed({ min: 62, max: 120 }),
+          close: Effect.sync(() => {
+            connected = false;
+          }),
+          controls: () => ({
             read: Effect.suspend(() =>
               failInitialRead
                 ? Effect.fail(new Error('Cannot read desk height'))
@@ -61,13 +65,10 @@ function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
                 report({ heightCm, speedCmPerSecond: 0 });
               }),
             stop: Effect.void,
-            close: Effect.sync(() => {
-              connected = false;
-            }),
-          },
+          }),
         })),
       ),
-  };
+  );
   return {
     controller: createController(withSimulator ? { real, simulator: real } : { real }, storage, (event) => {
       events.push(event);

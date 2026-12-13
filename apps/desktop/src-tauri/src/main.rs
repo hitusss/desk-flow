@@ -14,6 +14,7 @@ use tokio::{
 use uuid::Uuid;
 
 const COMMAND: &str = "99fa0002-338a-1024-8a49-009c0215f78a";
+const PANEL: &str = "99fa0011-338a-1024-8a49-009c0215f78a";
 const TARGET: &str = "99fa0031-338a-1024-8a49-009c0215f78a";
 
 #[derive(Default)]
@@ -181,9 +182,9 @@ async fn ble_write(
 ) -> Result<(), String> {
     let ble = state.lock().await;
     let desk = ble.connected.as_ref().ok_or("Desk is not connected.")?;
-    // Expose only the supported command and target payloads to the webview.
     let allowed = match (service.as_str(), id.as_str(), bytes.as_slice()) {
         ("99fa0001-338a-1024-8a49-009c0215f78a", COMMAND, [0xfe | 0xff, 0x00]) => true,
+        ("99fa0010-338a-1024-8a49-009c0215f78a", PANEL, [0x7f, 0x81, 0x00]) => true,
         ("99fa0030-338a-1024-8a49-009c0215f78a", TARGET, [0x01, 0x80]) => true,
         ("99fa0030-338a-1024-8a49-009c0215f78a", TARGET, [lo, hi]) => {
             u16::from_le_bytes([*lo, *hi]) <= 6500

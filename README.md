@@ -31,7 +31,9 @@ For a quick test, enter `0.1` minutes per step. That's six seconds at each posit
 
 ## Connect a physical desk
 
-Desk Flow supports the LINAK Bluetooth Low Energy protocol used by the IKEA IDÅSEN, with a height range of **62–127 cm**. The app checks the controller's Bluetooth capabilities when connecting. A matching device name alone doesn't establish compatibility.
+Desk Flow supports the LINAK Bluetooth Low Energy protocol used by the IKEA IDÅSEN. The app checks the controller's Bluetooth capabilities when connecting. A matching device name alone doesn't establish compatibility.
+
+On each connection, Desk Flow reads the controller's stored base height when available. It uses that height for both the display and movement targets, with the IDÅSEN's **65 cm of travel**. For example, a 62.36 cm base gives a range of 62.36–127.36 cm. The upper endpoint is calculated, not read from the desk. If calibration is unavailable or invalid, the range defaults to **62–127 cm**. Saved heights stay in centimetres; check them before running a flow after calibration changes.
 
 Bluetooth requires a native app. After installing dependencies as above, choose a platform:
 
@@ -90,6 +92,8 @@ The [Tauri desktop app](apps/desktop) and [Expo mobile app](apps/mobile) share t
 - [`packages/core`](packages/core) — desk control, flow execution, validation, and local library management.
 - [`packages/controllers`](packages/controllers) — Bluetooth controller detection, the IDÅSEN protocol, and the development simulator.
 - [`packages/react`](packages/react) — React hooks for controller state and notification permissions.
+
+Every desk adapter must supply `readLimits` for the connected desk. `DeskAdapter.connect` runs it on every connection before creating movement controls. A controller can declare `defaultLimits` for failed or invalid readings. If neither source provides a valid range in centimetres (`0 < min < max`, both finite), the adapter closes the connection. The profile and controls use the same resolved limits.
 
 Run the workspace checks and the separate Rust check used by [CI](.github/workflows/check.yml) on Linux, macOS and Windows:
 

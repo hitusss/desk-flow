@@ -63,15 +63,17 @@ describe('Bluetooth controller detection', () => {
       readable: true,
       writable: true,
     };
+    const profile = { controller: 'Other controller', limits: { min: 55, max: 115 } };
     const other: DeskController = {
       advertisements: [otherService],
-      profile: { controller: 'Other controller', limits: { min: 55, max: 115 } },
       matches: (capabilities) => capabilities.some(({ id }) => id === otherCharacteristic.id),
-      open: (gatt) => ({
+      controller: profile.controller,
+      readLimits: (gatt) =>
+        gatt.read(otherCharacteristic).pipe(Effect.map(([min, max]) => ({ min, max }))),
+      controls: () => ({
         read: Effect.succeed({ heightCm: 70, speedCmPerSecond: 0 }),
         moveTo: () => Effect.void,
         stop: Effect.void,
-        close: gatt.close,
       }),
     };
     const adapter = createBluetoothAdapter(
@@ -84,7 +86,7 @@ describe('Bluetooth controller detection', () => {
         connect: () =>
           Effect.succeed({
             characteristics: [otherCharacteristic],
-            read: () => Effect.fail(new Error('Unexpected read')),
+            read: () => Effect.succeed(Uint8Array.of(55, 115)),
             write: () => Effect.void,
             close: Effect.void,
           }),
@@ -92,7 +94,7 @@ describe('Bluetooth controller detection', () => {
       [linakController, other],
     );
     const [device] = await Effect.runPromise(adapter.scan);
-    expect((await Effect.runPromise(adapter.connect(device.id))).profile).toEqual(other.profile);
+    expect((await Effect.runPromise(adapter.connect(device.id))).profile).toEqual(profile);
   });
 
   test('uses the controller-reported model number, if available', async () => {
@@ -148,18 +150,98 @@ describe('Bluetooth controller detection', () => {
   });
 });
 
+describe('LINAK base height calibration', () => {
+  const panel = { ...IDASEN.panel, readable: true, writable: true };
+  const response = Uint8Array.of(1, 3, 1, 0x5c, 0x18);
+  const position = Uint8Array.of(0x3b, 0x03, 0, 0);
+
+  function calibratedDesk(reply: Uint8Array | Error, capability = panel) {
+    const writes: [string, ReadonlyArray<number>, boolean][] = [];
+    const adapter = createBluetoothAdapter({
+      scan: () => Effect.succeed([]),
+      connect: () =>
+        Effect.succeed({
+          characteristics: [...inventory, capability],
+          read: ({ id }) => {
+            if (id === IDASEN.panel.id)
+              return reply instanceof Error ? Effect.fail(reply) : Effect.succeed(reply);
+            return Effect.sync(() => (writes.some(([id]) => id === IDASEN.target.id) ? packet(72) : position));
+          },
+          write: ({ id }, bytes, preferResponse) =>
+            Effect.sync(() => {
+              writes.push([id, bytes, preferResponse]);
+            }),
+          close: Effect.void,
+        }),
+    });
+    return { adapter, writes };
+  }
+
+  test('uses the captured offset for the profile, position and movement on this connection only', async () => {
+    const { adapter, writes } = calibratedDesk(response);
+    const { profile, link } = await Effect.runPromise(adapter.connect('desk'));
+    expect(profile.limits).toEqual({ min: 62.36, max: 127.36 });
+    expect(await Effect.runPromise(link.read)).toEqual({ heightCm: 70.63, speedCmPerSecond: 0 });
+    expect(writes).toEqual([[IDASEN.panel.id, [0x7f, 0x81, 0], true]]);
+
+    const other = await Effect.runPromise(fakeGatt([position]).adapter.connect('other'));
+    expect(other.profile.limits).toEqual({ min: 62, max: 127 });
+    expect((await Effect.runPromise(other.link.read)).heightCm).toBe(70.27);
+
+    const move = (cm: number) => Effect.runPromise(link.moveTo(cm, new AbortController().signal, () => {}));
+    await expect(move(62.35)).rejects.toThrow('between 62.36 and 127.36');
+    await expect(move(127.37)).rejects.toThrow('between 62.36 and 127.36');
+    expect(writes).toHaveLength(1);
+    await move(72.36);
+    expect(writes[3]).toEqual([IDASEN.target.id, [0xe8, 0x03], true]);
+    expect((await Effect.runPromise(link.read)).heightCm).toBe(72.36);
+  });
+
+  test('keeps the raw travel endpoints exact with a fractional base', () => {
+    const limits = { min: 62.36, max: 127.36 };
+    expect(encodeTarget(62.36, limits)).toEqual([0, 0]);
+    expect(encodeTarget(127.36, limits)).toEqual([0x64, 0x19]);
+    expect(decodePosition(packet(127), limits).heightCm).toBe(127.36);
+    expect(() => decodePosition(packet(127.01), limits)).toThrow('range');
+  });
+
+  test('falls back for failed, incomplete, unrelated, unset or implausible replies', async () => {
+    for (const reply of [
+      new Error('Bluetooth operation timed out.'),
+      response.slice(0, 4),
+      Uint8Array.of(1, 2, 1, 0x5c, 0x18),
+      Uint8Array.of(1, 3, 0, 0x5c, 0x18),
+      Uint8Array.of(1, 3, 1, 0, 0),
+      Uint8Array.of(1, 3, 1, 0xff, 0xff),
+    ]) {
+      const { adapter } = calibratedDesk(reply);
+      const { profile, link } = await Effect.runPromise(adapter.connect('desk'));
+      expect(profile.limits).toEqual({ min: 62, max: 127 });
+      expect((await Effect.runPromise(link.read)).heightCm).toBe(70.27);
+    }
+  });
+
+  test('never queries a panel that cannot return a response', async () => {
+    const { adapter, writes } = calibratedDesk(response, { ...panel, readable: false });
+    const { profile } = await Effect.runPromise(adapter.connect('desk'));
+    expect(writes).toEqual([]);
+    expect(profile.limits.min).toBe(62);
+  });
+});
+
 describe('IDÅSEN Bluetooth protocol', () => {
   test('reads little-endian position and signed speed with the desk offset', () => {
-    expect(decodePosition(Uint8Array.from([0xe8, 0x03, 0x38, 0xff]))).toEqual({
+    const limits = { min: 62, max: 127 };
+    expect(decodePosition(Uint8Array.from([0xe8, 0x03, 0x38, 0xff]), limits)).toEqual({
       heightCm: 72,
       speedCmPerSecond: -2,
     });
-    expect(encodeTarget(62)).toEqual([0, 0]);
-    expect(encodeTarget(127)).toEqual([0x64, 0x19]);
-    expect(encodeTarget(72.5)).toEqual([0x1a, 0x04]);
-    expect(() => decodePosition(new Uint8Array(2))).toThrow('payload');
-    expect(() => decodePosition(Uint8Array.of(0xff, 0xff, 0, 0))).toThrow('range');
-    expect(() => encodeTarget(NaN)).toThrow('between 62 and 127');
+    expect(encodeTarget(62, limits)).toEqual([0, 0]);
+    expect(encodeTarget(127, limits)).toEqual([0x64, 0x19]);
+    expect(encodeTarget(72.5, limits)).toEqual([0x1a, 0x04]);
+    expect(() => decodePosition(new Uint8Array(2), limits)).toThrow('payload');
+    expect(() => decodePosition(Uint8Array.of(0xff, 0xff, 0, 0), limits)).toThrow('range');
+    expect(() => encodeTarget(NaN, limits)).toThrow('between 62 and 127');
   });
 
   test('does not send writes when already at the target', async () => {

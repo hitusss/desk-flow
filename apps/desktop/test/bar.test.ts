@@ -1,15 +1,15 @@
 import { expect, test } from 'bun:test';
-import { createController } from '@desk-flow/core';
+import { createController, encodeLibrary } from '@desk-flow/core';
 import { createSimulator } from '@desk-flow/controllers/simulator';
 import { createBar } from '../src/bar';
 import { buttonLabel, decode } from '../../omarchy/hitusss.desk-flow/Model.mjs';
 
 const markup = '<img src="https://example.invalid/tracker">';
 
-async function fixture() {
+async function fixture(library: string | null = null) {
   const controller = createController(
     { real: createSimulator(), simulator: createSimulator() },
-    { read: async () => null, write: async () => {} },
+    { read: async () => library, write: async () => {} },
   );
   const bar = createBar(controller);
   const state = () => decode(JSON.stringify(bar.state()));
@@ -38,6 +38,17 @@ test('publishes the widget model without device keys or flow definitions; labels
   expect(decode('{')).toBeNull();
   expect(decode(JSON.stringify({ ...s, flows: Array(101).fill(s.flows[0]) }))).toBeNull();
   expect(decode(JSON.stringify({ ...s, height: 900 }))).toBeNull();
+});
+
+test('a saved height outside the current calibration does not invalidate the widget', async () => {
+  const { controller, state } = await fixture(
+    encodeLibrary({
+      flows: [],
+      presets: [{ id: 'old', deskKey: 'simulator:sim', name: 'Old minimum', heightCm: 61.64 }],
+    }),
+  );
+  expect(controller.getSnapshot().presets).toHaveLength(2);
+  expect(state().presets).toEqual([expect.objectContaining({ heightCm: 72 })]);
 });
 
 test('moves, recalls saved positions and interrupts a move through the same controller', async () => {

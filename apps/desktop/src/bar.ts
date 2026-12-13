@@ -14,6 +14,7 @@ export function createBar(controller: Controller) {
       desk = device ? nextId() : null;
     }
     const session = s.session;
+    const limits = s.profile?.limits ?? null;
     return {
       desk,
       simulated: s.simulated,
@@ -21,8 +22,10 @@ export function createBar(controller: Controller) {
       busy: s.busy ?? (s.saving ? 'saving' : null),
       error: s.error?.slice(0, 300) ?? null,
       height: s.position?.heightCm ?? null,
-      limits: s.profile?.limits ?? null,
-      presets: s.presets.map(({ id, name, heightCm }) => ({ id, name, heightCm })),
+      limits,
+      presets: s.presets
+        .filter(({ heightCm }) => limits && withinLimits(heightCm, limits))
+        .map(({ id, name, heightCm }) => ({ id, name, heightCm })),
       flows: s.flows.map(({ id, name }) => ({ id, name })),
       session: session && {
         name: session.flow.name,

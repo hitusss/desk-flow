@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect';
-import * as Result from 'effect/Result';
-import { attempt } from '@desk-flow/core';
-import type { DeskAdapter, DeskLink, DeskProfile, Device } from '@desk-flow/core';
+import { attempt, DeskAdapter } from '@desk-flow/core';
+import type { DeskControls, DeskLimits, Device } from '@desk-flow/core';
 import { linakController } from './idasen';
 
 export type GattCharacteristic = { service: string; id: string };
@@ -23,9 +22,11 @@ export type BluetoothTransport = {
 };
 export type DeskController = {
   advertisements: ReadonlyArray<string>;
-  profile: DeskProfile;
   matches(characteristics: GattConnection['characteristics']): boolean;
-  open(gatt: GattConnection): DeskLink;
+  controller: string;
+  readLimits(gatt: GattConnection): Effect.Effect<DeskLimits, Error>;
+  defaultLimits?: DeskLimits;
+  controls(gatt: GattConnection, limits: DeskLimits): DeskControls;
 };
 
 const supportedControllers = [linakController];
@@ -48,40 +49,41 @@ export function createBluetoothAdapter(
   controllers: ReadonlyArray<DeskController> = supportedControllers,
 ): DeskAdapter {
   const services = [...new Set(controllers.flatMap((controller) => controller.advertisements))];
-  return {
-    scan: services.length ? transport.scan(services) : Effect.succeed([]),
-    connect: (id) =>
-      Effect.gen(function* () {
-        const gatt = yield* transport.connect(id);
-        // Advertisements narrow discovery; only the discovered GATT capabilities select a controller.
-        const matches = controllers.filter((controller) => controller.matches(gatt.characteristics));
-        if (matches.length !== 1) {
-          yield* gatt.close.pipe(Effect.ignore);
-          return yield* Effect.fail(
-            new Error(
-              matches.length
-                ? 'This desk matches more than one supported controller.'
-                : 'This desk does not expose a supported Bluetooth controller.',
-            ),
-          );
-        }
-        const controller = matches[0];
-        const reportedModel = gatt.characteristics.find(
-          (entry) =>
-            entry.readable &&
-            entry.id.toLowerCase() === modelNumber.id &&
-            entry.service.toLowerCase() === modelNumber.service,
+  return new DeskAdapter(services.length ? transport.scan(services) : Effect.succeed([]), (id) =>
+    Effect.gen(function* () {
+      const gatt = yield* transport.connect(id);
+      const matches = controllers.filter((controller) => controller.matches(gatt.characteristics));
+      if (matches.length !== 1) {
+        yield* gatt.close.pipe(Effect.ignore);
+        return yield* Effect.fail(
+          new Error(
+            matches.length
+              ? 'This desk matches more than one supported controller.'
+              : 'This desk does not expose a supported Bluetooth controller.',
+          ),
         );
-        if (reportedModel) {
-          const model = yield* gatt.read(reportedModel).pipe(
+      }
+      const selected = matches[0];
+      const reportedModel = gatt.characteristics.find(
+        (entry) =>
+          entry.readable &&
+          entry.id.toLowerCase() === modelNumber.id &&
+          entry.service.toLowerCase() === modelNumber.service,
+      );
+      const model = reportedModel
+        ? yield* gatt.read(reportedModel).pipe(
             Effect.flatMap((bytes) => attempt(() => decodeModel(bytes))),
-            Effect.result,
-          );
-          if (Result.isSuccess(model) && model.success) {
-            return { profile: { ...controller.profile, model: model.success }, link: controller.open(gatt) };
-          }
-        }
-        return { profile: controller.profile, link: controller.open(gatt) };
-      }),
-  };
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+      return {
+        controller: selected.controller,
+        model: model || undefined,
+        readLimits: selected.readLimits(gatt),
+        defaultLimits: selected.defaultLimits,
+        controls: (limits: DeskLimits) => selected.controls(gatt, limits),
+        close: gatt.close,
+      };
+    }),
+  );
 }

@@ -1,37 +1,63 @@
 import * as Effect from 'effect/Effect';
 import * as Result from 'effect/Result';
 import { attempt, checkCancelled, withinLimits } from '@desk-flow/core';
-import type { DeskLink, Position } from '@desk-flow/core';
+import type { DeskControls, DeskLimits, Position } from '@desk-flow/core';
 import type { DeskController, GattConnection } from './bluetooth';
 
-const limits = { min: 62, max: 127 };
+const defaultBase = 6200;
+const travel = 6500;
+const supportedBaseCm = { min: 50, max: 80 };
+const limitsFor = (base: number) => ({ min: base / 100, max: (base + travel) / 100 });
 
 const uuid = (id: string) => `99fa${id}-338a-1024-8a49-009c0215f78a`;
 export const IDASEN = {
   advertisement: uuid('0001'),
   command: { service: uuid('0001'), id: uuid('0002') },
+  panel: { service: uuid('0010'), id: uuid('0011') },
   position: { service: uuid('0020'), id: uuid('0021') },
   target: { service: uuid('0030'), id: uuid('0031') },
 };
 
-export function decodePosition(bytes: Uint8Array): Position {
+function readLimits(gatt: GattConnection) {
+  const available = gatt.characteristics.some(
+    ({ service, id, readable, writable }) =>
+      service.toLowerCase() === IDASEN.panel.service &&
+      id.toLowerCase() === IDASEN.panel.id &&
+      readable &&
+      writable,
+  );
+  if (!available) return Effect.fail(new Error('Desk calibration is unavailable.'));
+
+  return Effect.gen(function* () {
+    yield* gatt.write(IDASEN.panel, [0x7f, 0x81, 0x00], true);
+    const bytes = yield* gatt.read(IDASEN.panel);
+    if (bytes.length !== 5 || bytes[0] !== 1 || bytes[1] !== 3 || bytes[2] !== 1)
+      return yield* Effect.fail(new Error('Invalid desk calibration response.'));
+    const base = bytes[3] | (bytes[4] << 8);
+    if (!withinLimits(base / 100, supportedBaseCm))
+      return yield* Effect.fail(new Error('Unsupported desk base height.'));
+    return limitsFor(base);
+  });
+}
+
+export function decodePosition(bytes: Uint8Array, limits: DeskLimits): Position {
   if (bytes.length !== 4) throw new Error('Invalid Bluetooth desk position payload.');
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const heightCm = limits.min + data.getUint16(0, true) / 100;
-  if (!withinLimits(heightCm, limits))
-    throw new Error('The desk reported a position outside the supported range.');
+  const extension = data.getUint16(0, true);
+  const heightCm = (Math.round(limits.min * 100) + extension) / 100;
+  if (!withinLimits(heightCm, limits)) throw new Error('The desk reported a position outside the supported range.');
   return { heightCm, speedCmPerSecond: data.getInt16(2, true) / 100 };
 }
 
-export function encodeTarget(heightCm: number): number[] {
-  if (!withinLimits(heightCm, limits)) throw new Error('Height must be between 62 and 127 cm.');
-  const offset = Math.round((heightCm - limits.min) * 100);
+export function encodeTarget(heightCm: number, limits: DeskLimits): number[] {
+  if (!withinLimits(heightCm, limits))
+    throw new Error(`Height must be between ${limits.min} and ${limits.max} cm.`);
+  const offset = Math.round(heightCm * 100) - Math.round(limits.min * 100);
   return [offset & 0xff, offset >> 8];
 }
 
 export const linakController: DeskController = {
   advertisements: [IDASEN.advertisement],
-  profile: { controller: 'LINAK', limits },
   matches: (characteristics) =>
     (
       [
@@ -47,13 +73,16 @@ export const linakController: DeskController = {
           entry[capability],
       ),
     ),
-  open: createLink,
+  controller: 'LINAK',
+  readLimits,
+  defaultLimits: limitsFor(defaultBase),
+  controls,
 };
 
-function createLink(gatt: GattConnection): DeskLink {
+function controls(gatt: GattConnection, limits: DeskLimits): DeskControls {
   const read = gatt
     .read(IDASEN.position)
-    .pipe(Effect.flatMap((bytes) => attempt(() => decodePosition(bytes))));
+    .pipe(Effect.flatMap((bytes) => attempt(() => decodePosition(bytes, limits))));
   const stop = Effect.gen(function* () {
     const command = yield* Effect.result(gatt.write(IDASEN.command, [0xff, 0x00], false));
     const target = yield* Effect.result(gatt.write(IDASEN.target, [0x01, 0x80], false));
@@ -67,11 +96,10 @@ function createLink(gatt: GattConnection): DeskLink {
   return {
     read,
     stop,
-    close: gatt.close,
     isConnected: gatt.isConnected,
     moveTo: (height, signal, report) =>
       Effect.gen(function* () {
-        const target = yield* attempt(() => encodeTarget(height));
+        const target = yield* attempt(() => encodeTarget(height, limits));
         yield* checkCancelled(signal);
         const initial = yield* read;
         report(initial);
