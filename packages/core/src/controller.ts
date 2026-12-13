@@ -404,6 +404,27 @@ export function createController(
         update({ busy: null });
       }
     },
+    async reorderPosition(id: string, targetId: string) {
+      const key = deskKey();
+      if (!key) throw new Error('Connect a desk before reordering positions.');
+      if (snapshot.busy || (snapshot.session && snapshot.session.phase !== 'complete')) {
+        throw new Error('Wait for the desk to be idle before reordering positions.');
+      }
+      const ordered = visiblePresets(key);
+      const from = ordered.findIndex((preset) => preset.id === id);
+      const to = ordered.findIndex((preset) => preset.id === targetId);
+      if (from < 0 || to < 0) throw new Error('Saved positions have changed. Try again.');
+      if (from === to) return;
+      const [moved] = ordered.splice(from, 1);
+      ordered.splice(to, 0, moved);
+      return commit((library) => {
+        let index = 0;
+        return Effect.succeed({
+          ...library,
+          presets: library.presets.map((preset) => (preset.deskKey === key ? ordered[index++] : preset)),
+        });
+      });
+    },
     deletePosition(id: string) {
       const key = deskKey();
       return commit((library) =>

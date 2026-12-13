@@ -93,6 +93,7 @@ function Workspace({ state }: { state: Snapshot }) {
   const [loop, setLoop] = useState(false);
   const [editing, setEditing] = useState<FlowDraft>();
   const [view, setView] = useState<'desk' | 'flow'>('desk');
+  const [draggingPosition, setDraggingPosition] = useState(false);
   const session = state.session;
   const active = Boolean(session && session.phase !== 'complete');
   const selected = state.flows.find((item) => item.id === selectedId) ?? state.flows[0];
@@ -133,6 +134,7 @@ function Workspace({ state }: { state: Snapshot }) {
       </View>
       <ScrollView
         key={view}
+        scrollEnabled={!draggingPosition}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 20, gap: 16, width: '100%', maxWidth: 720, alignSelf: 'center' }}
       >
@@ -147,7 +149,7 @@ function Workspace({ state }: { state: Snapshot }) {
           </View>
         )}
         {view === 'desk' ? (
-          <DeskPanel state={state} active={active} />
+          <DeskPanel state={state} active={active} setDraggingPosition={setDraggingPosition} />
         ) : (
           <>
             <View className="flex-row items-center justify-between gap-3">
@@ -364,7 +366,15 @@ function KeepScreenAwake() {
   return null;
 }
 
-function DeskPanel({ state, active }: { state: Snapshot; active: boolean }) {
+function DeskPanel({
+  state,
+  active,
+  setDraggingPosition,
+}: {
+  state: Snapshot;
+  active: boolean;
+  setDraggingPosition: (dragging: boolean) => void;
+}) {
   const [target, setTarget] = useState('');
   const limits = state.profile?.limits;
   const height = state.position?.heightCm;
@@ -449,6 +459,7 @@ function DeskPanel({ state, active }: { state: Snapshot; active: boolean }) {
       </Card>
       <SavedPositions
         state={state}
+        setDragging={setDraggingPosition}
         canMove={canMove}
         move={(height) => {
           setTarget(String(height));

@@ -343,6 +343,65 @@ describe('connection lifecycle', () => {
 });
 
 describe('saved positions', () => {
+  test('persists drag order for one desk without moving it or changing flows', async () => {
+    const storage = memoryStorage();
+    const { controller, moves, physicallyMove } = fixture(storage);
+    await controller.load();
+    await connect(controller);
+    await controller.savePosition('Reading');
+    const [reading] = controller.getSnapshot().presets;
+    const linked = {
+      ...flow,
+      steps: [{ ...flow.steps[0], presetId: reading.id, heightCm: reading.heightCm }],
+    };
+    await controller.saveFlow(linked);
+    await controller.disconnect();
+    await controller.scan();
+    await controller.connect('another');
+    await controller.savePosition('Other');
+    const [other] = controller.getSnapshot().presets;
+    await controller.disconnect();
+    await connect(controller);
+    physicallyMove(108);
+    await controller.savePosition('Standing');
+    physicallyMove(80);
+    await controller.savePosition('Writing');
+    const [, standing, writing] = controller.getSnapshot().presets;
+    await expect(controller.reorderPosition(other.id, reading.id)).rejects.toThrow('changed');
+    await expect(controller.reorderPosition(writing.id, other.id)).rejects.toThrow('changed');
+    await controller.reorderPosition(reading.id, writing.id);
+    expect(controller.getSnapshot().presets).toEqual([standing, writing, reading]);
+    await controller.reorderPosition(writing.id, standing.id);
+    expect(moves).toEqual([]);
+
+    const next = fixture(storage).controller;
+    await next.load();
+    await connect(next);
+    expect(next.getSnapshot().presets).toEqual([writing, standing, reading]);
+    expect(next.getSnapshot().flows).toEqual([linked]);
+    await next.disconnect();
+    await next.scan();
+    await next.connect('another');
+    expect(next.getSnapshot().presets).toEqual([other]);
+  });
+
+  test('ignores a drop in place and keeps the original order when saving fails', async () => {
+    const storage = memoryStorage();
+    const { controller } = fixture(storage);
+    await controller.load();
+    await connect(controller);
+    await controller.savePosition('Reading');
+    await controller.savePosition('Standing');
+    const presets = controller.getSnapshot().presets;
+    const [first, second] = presets;
+    storage.write = async () => {
+      throw new Error('disk full');
+    };
+    await controller.reorderPosition(first.id, first.id);
+    await expect(controller.reorderPosition(first.id, second.id)).rejects.toThrow('disk full');
+    expect(controller.getSnapshot()).toMatchObject({ presets, saving: false });
+  });
+
   test('reads the actual height, saves a custom name, and recalls it after reload', async () => {
     const storage = memoryStorage();
     const { controller, physicallyMove } = fixture(storage);

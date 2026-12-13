@@ -60,6 +60,8 @@ On mobile, use a physical device and a native development build. Expo Go doesn't
 
 ## Managing saved data
 
+To reorder saved positions, drag the handle on the left of a position up or down. The order saves automatically for that desk and appears in the bar widget.
+
 Open **Settings** in the header, even without a desk connected. Select **Delete** next to one desk to remove its flows and saved positions, or **Delete all saved data** to clear every desk, including the simulator. Both actions require confirmation and affect only this device. They don’t unpair your desk.
 
 ## Omarchy bar widget
