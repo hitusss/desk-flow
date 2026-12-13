@@ -14,6 +14,7 @@ import { Button, Card, Eyebrow, Input, SafeArea, Text } from './src/ui';
 import { SavedPositions } from './src/SavedPositions';
 import { ConnectDesk } from './src/ConnectDesk';
 import { HoldControls } from './src/HoldControls';
+import { Settings } from './src/Settings';
 
 export function App() {
   return (
@@ -50,7 +51,7 @@ function DeskFlow() {
 
   return (
     <SafeArea className="flex-1 bg-canvas">
-      <View className="flex-row items-center justify-between gap-3 border-b border-line bg-panel px-5 py-3">
+      <View className="flex-row flex-wrap items-center justify-between gap-1 border-b border-line bg-panel px-4 py-3">
         <View className="flex-row items-center gap-3">
           <Image
             source={require('./assets/icon.png')}
@@ -59,6 +60,7 @@ function DeskFlow() {
           />
           <View>
             <Text className="text-base font-bold">Desk Flow</Text>
+            {!state.device && <Text className="text-xs text-subtle">Not connected</Text>}
             {state.device && state.simulated && <Text className="text-xs text-subtle">Simulator</Text>}
           </View>
         </View>
@@ -66,17 +68,18 @@ function DeskFlow() {
           <Button variant="danger" onPress={() => void controller.stop()}>
             <Text>Stop</Text>
           </Button>
-        ) : state.device ? (
-          <Button
-            variant="outline"
-            disabled={!!state.busy || !state.foreground}
-            onPress={() => void controller.disconnect()}
-          >
-            <Text>{state.busy === 'disconnecting' ? 'Disconnecting…' : 'Disconnect'}</Text>
-          </Button>
         ) : (
-          <View className="rounded-full border border-line bg-muted px-3 py-1.5">
-            <Text className="text-xs font-semibold">Not connected</Text>
+          <View className="ml-auto flex-row items-center gap-1">
+            {state.device && (
+              <Button
+                variant="outline"
+                disabled={!!state.busy || !state.foreground}
+                onPress={() => void controller.disconnect()}
+              >
+                <Text>{state.busy === 'disconnecting' ? 'Disconnecting…' : 'Disconnect'}</Text>
+              </Button>
+            )}
+            <Settings state={state} />
           </View>
         )}
       </View>

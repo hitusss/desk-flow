@@ -3,8 +3,8 @@ import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 import { attempt, checkCancelled, io, messageOf, MoveCancelled, withinLimits } from './desk';
 import type { DeskAdapter, DeskLink, DeskProfile, Device, Position } from './desk';
-import { decodeLibrary, encodeLibrary, nextId, validatePresetName, validateFlow } from './flows';
-import type { LibraryData, Preset, Flow, Storage } from './flows';
+import { decodeLibrary, encodeLibrary, nextId, summarizeDesks, validatePresetName, validateFlow } from './flows';
+import type { LibraryData, Preset, Flow, SavedDesk, Storage } from './flows';
 import type { FlowEvent } from './flow-events';
 
 export type Session = {
@@ -28,10 +28,14 @@ export type Snapshot = {
   busy: Busy | null;
   loading: boolean;
   libraryReady: boolean;
+  savedDesks: ReadonlyArray<SavedDesk>;
   saving: boolean;
   foreground: boolean;
   error: string | null;
 };
+
+export const deskKeyFor = (device: Device, simulated: boolean) =>
+  `${simulated ? 'simulator' : 'bluetooth'}:${device.id}`;
 
 export function createController(
   adapters: { real: DeskAdapter; simulator?: DeskAdapter },
@@ -64,6 +68,7 @@ export function createController(
     busy: null,
     loading: false,
     libraryReady: false,
+    savedDesks: [],
     saving: false,
     foreground: true,
     error: null,
@@ -111,12 +116,12 @@ export function createController(
     }
   }
 
-  const deskKey = () =>
-    snapshot.device && `${snapshot.simulated ? 'simulator' : 'bluetooth'}:${snapshot.device.id}`;
+  const deskKey = () => snapshot.device && deskKeyFor(snapshot.device, snapshot.simulated);
   const visiblePresets = (key = deskKey()) => saved.presets.filter((preset) => preset.deskKey === key);
   const visibleFlows = (key = deskKey()) =>
     saved.flows.filter((entry) => entry.deskKey === key).map(({ flow }) => flow);
   const libraryView = () => ({
+    savedDesks: summarizeDesks(saved),
     flows: visibleFlows(),
     presets: visiblePresets(),
   });
@@ -232,7 +237,7 @@ export function createController(
   }
 
   function canRun(flow: Flow) {
-    if (!ready()) return false;
+    if (!ready() || snapshot.saving) return false;
     const limits = snapshot.profile?.limits;
     if (!link || !limits) {
       showError('Connect a desk first.');
@@ -315,6 +320,21 @@ export function createController(
         showError(`Could not load saved data: ${messageOf(error)}`);
       } finally {
         update({ loading: false });
+      }
+    },
+    async deleteSavedData(target: 'all' | { deskKey: string }) {
+      if (snapshot.session && snapshot.session.phase !== 'complete') {
+        throw new Error('End the flow before deleting saved data.');
+      }
+      if (snapshot.busy) throw new Error('Wait for the desk to be idle before deleting saved data.');
+      await commit((library) =>
+        Effect.succeed({
+          flows: target === 'all' ? [] : library.flows.filter((item) => item.deskKey !== target.deskKey),
+          presets: target === 'all' ? [] : library.presets.filter((item) => item.deskKey !== target.deskKey),
+        }),
+      );
+      if (snapshot.session?.phase === 'complete' && (target === 'all' || target.deskKey === deskKey())) {
+        update({ session: null });
       }
     },
     async saveFlow(flow: Flow) {
@@ -417,7 +437,7 @@ export function createController(
             Effect.onError(() => connection.close.pipe(Effect.ignore)),
           );
           link = connection;
-          const key = `${snapshot.simulated ? 'simulator' : 'bluetooth'}:${device.id}`;
+          const key = deskKeyFor(device, snapshot.simulated);
           update({
             device,
             profile,

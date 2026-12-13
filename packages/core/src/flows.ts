@@ -33,6 +33,21 @@ export type LibraryData = {
   presets: ReadonlyArray<Preset>;
 };
 export type Storage = { read(): Promise<string | null>; write(value: string): Promise<void> };
+export type SavedDesk = { deskKey: string; flowCount: number; positionCount: number };
+
+export function summarizeDesks(library: LibraryData): ReadonlyArray<SavedDesk> {
+  const desks = new Map<string, SavedDesk>();
+  function desk(deskKey: string) {
+    const entry = desks.get(deskKey);
+    if (entry) return entry;
+    const next = { deskKey, flowCount: 0, positionCount: 0 };
+    desks.set(deskKey, next);
+    return next;
+  }
+  for (const { deskKey } of library.flows) desk(deskKey).flowCount++;
+  for (const { deskKey } of library.presets) desk(deskKey).positionCount++;
+  return [...desks.values()];
+}
 
 const unique = (values: ReadonlyArray<{ id: string }>) =>
   new Set(values.map(({ id }) => id)).size === values.length;

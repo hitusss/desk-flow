@@ -189,6 +189,87 @@ describe('flow library', () => {
     expect(second.getSnapshot().flows.find(({ id }) => id === flow.id)).toBeUndefined();
   });
 
+  test('deletes one disconnected desk without affecting another desk or the simulator', async () => {
+    const storage = memoryStorage();
+    const { controller } = fixture(storage);
+    await controller.load();
+    await connect(controller);
+    await controller.saveFlow(flow);
+    await controller.savePosition('Reading');
+    await controller.disconnect();
+    await controller.scan();
+    await controller.connect('another');
+    await controller.saveFlow(flow);
+    await controller.disconnect();
+    controller.setSimulated(true);
+    await connect(controller);
+    await controller.savePosition('Virtual');
+    await controller.disconnect();
+
+    const reloaded = fixture(storage).controller;
+    await reloaded.load();
+    const other = { deskKey: 'bluetooth:another', flowCount: 1, positionCount: 0 };
+    const simulator = { deskKey: 'simulator:desk', flowCount: 0, positionCount: 1 };
+    expect(reloaded.getSnapshot().savedDesks).toEqual([
+      { deskKey: 'bluetooth:desk', flowCount: 1, positionCount: 1 },
+      other,
+      simulator,
+    ]);
+    await reloaded.deleteSavedData({ deskKey: 'bluetooth:desk' });
+    const next = fixture(storage).controller;
+    await next.load();
+    expect(next.getSnapshot().savedDesks).toEqual([other, simulator]);
+    await connect(next);
+    expect(next.getSnapshot()).toMatchObject({ flows: [], presets: [] });
+  });
+
+  test('clears the connected desk immediately and can delete all libraries without disconnecting', async () => {
+    const storage = memoryStorage();
+    const { controller } = fixture(storage);
+    await controller.load();
+    await connect(controller);
+    await controller.saveFlow(flow);
+    await controller.savePosition('Reading');
+    await controller.deleteSavedData({ deskKey: 'bluetooth:desk' });
+    expect(controller.getSnapshot()).toMatchObject({ flows: [], presets: [], savedDesks: [] });
+    await controller.saveFlow(flow);
+    await controller.disconnect();
+    controller.setSimulated(true);
+    await connect(controller);
+    await controller.savePosition('Virtual');
+    await controller.deleteSavedData('all');
+    expect(controller.getSnapshot()).toMatchObject({
+      device: { id: 'desk' },
+      flows: [],
+      presets: [],
+      savedDesks: [],
+    });
+    const next = fixture(storage).controller;
+    await next.load();
+    expect(next.getSnapshot()).toMatchObject({ libraryReady: true, savedDesks: [] });
+  });
+
+  test('protects running and paused flows and keeps data visible if deletion fails', async () => {
+    const storage = memoryStorage();
+    const { controller } = fixture(storage);
+    await controller.load();
+    await connect(controller);
+    await controller.saveFlow(flow);
+    const run = controller.startFlow(flow);
+    await waitForRunning(controller);
+    await expect(controller.deleteSavedData('all')).rejects.toThrow('End the flow');
+    controller.pause();
+    await run;
+    await expect(controller.deleteSavedData({ deskKey: 'bluetooth:desk' })).rejects.toThrow('End the flow');
+    controller.endSession();
+    storage.write = async () => {
+      throw new Error('disk full');
+    };
+    await expect(controller.deleteSavedData('all')).rejects.toThrow('disk full');
+    expect(controller.getSnapshot()).toMatchObject({ flows: [flow], saving: false });
+    expect(controller.getSnapshot().savedDesks).toHaveLength(1);
+  });
+
   test('does not overwrite unreadable storage or commit a failed write', async () => {
     const storage = memoryStorage('{broken');
     const bad = fixture(storage).controller;
@@ -196,6 +277,7 @@ describe('flow library', () => {
     expect(bad.getSnapshot().error).toContain('Could not load');
     await connect(bad);
     await expect(bad.saveFlow(flow)).rejects.toThrow('could not be loaded');
+    await expect(bad.deleteSavedData('all')).rejects.toThrow('could not be loaded');
     expect(await storage.read()).toBe('{broken');
     const full = fixture({
       read: async () => null,

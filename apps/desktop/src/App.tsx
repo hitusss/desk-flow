@@ -24,6 +24,7 @@ import { Button, Card, Dialog, DialogContent, DialogDescription, DialogTitle, In
 import { SavedPositions } from './SavedPositions';
 import { ConnectDesk } from './ConnectDesk';
 import { HoldControls } from './HoldControls';
+import { Settings } from './Settings';
 
 export function App() {
   const state = useDeskFlow(controller);
@@ -64,10 +65,12 @@ export function App() {
                 {state.busy === 'disconnecting' ? 'Disconnecting…' : 'Disconnect'}
               </Button>
             )}
-            {(state.busy === 'moving' || state.busy === 'session') && (
+            {state.busy === 'moving' || state.busy === 'session' ? (
               <Button variant="danger" onClick={() => void controller.stop()}>
                 <Square /> Stop
               </Button>
+            ) : (
+              <Settings state={state} />
             )}
           </div>
         </div>

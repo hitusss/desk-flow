@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { Controller } from '@desk-flow/core';
+import { deskKeyFor } from '@desk-flow/core';
+import type { Controller, Snapshot } from '@desk-flow/core';
 
 export function useDeskFlow(controller: Controller) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -13,6 +14,39 @@ export function useDeskFlow(controller: Controller) {
     return () => clearInterval(timer);
   }, [controller, state.device, state.simulated, state.foreground]);
   return state;
+}
+
+export function savedDataSettings(state: Snapshot) {
+  const active = state.session && state.session.phase !== 'complete';
+  const { device, simulated } = state;
+  const connectedKey = device && deskKeyFor(device, simulated);
+  const desks = state.savedDesks.map(({ deskKey, flowCount, positionCount }) => {
+    const id = deskKey.replace(/^(bluetooth|simulator):/, '');
+    const connected = deskKey === connectedKey;
+    const name = deskKey.startsWith('simulator:') ? 'Simulator' : 'Bluetooth desk';
+    return {
+      deskKey,
+      label: `${connected && device ? device.name : name} · ${id}`,
+      connected,
+      counts: `${flowCount} flow${flowCount === 1 ? '' : 's'} · ${positionCount} position${positionCount === 1 ? '' : 's'}`,
+    };
+  });
+  return {
+    desks,
+    disabled: !!active || !!state.busy || state.saving || !state.libraryReady,
+    notice: active ? 'End the flow before deleting saved data.' : null,
+  };
+}
+
+export function deletionPrompt(target: 'all' | { deskKey: string; label: string }) {
+  const action = target === 'all' ? 'Delete all saved data' : 'Delete desk data';
+  const scope = target === 'all' ? 'every desk (including the simulator)' : target.label;
+  return {
+    target,
+    title: `${action}?`,
+    message: `This removes all flows and saved positions for ${scope} from this device. This can’t be undone.`,
+    action,
+  };
 }
 
 export function useNotificationPermission(

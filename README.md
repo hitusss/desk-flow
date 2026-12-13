@@ -55,7 +55,10 @@ On mobile, use a physical device and a native development build. Expo Go doesn't
 - **Browser and mobile:** Backgrounding pauses the flow; returning doesn't restart it automatically.
 - **Pause** preserves the remaining time. **Resume** returns the desk to the step's target height, if set, before continuing. **End** exits the flow and restores manual control.
 - Enable flow notifications for step changes and completion alerts.
-- Flows and saved positions stay local to each device and are stored separately for each desk. The simulator has its own library.
+
+## Managing saved data
+
+Open **Settings** in the header, even without a desk connected. Select **Delete** next to one desk to remove its flows and saved positions, or **Delete all saved data** to clear every desk, including the simulator. Both actions require confirmation and affect only this device. They don’t unpair your desk.
 
 ## Omarchy bar widget
 
