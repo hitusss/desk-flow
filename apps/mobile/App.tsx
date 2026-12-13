@@ -1,15 +1,16 @@
 import './global.css';
 import { useEffect, useState } from 'react';
-import { Alert, AppState, Image, Keyboard, Platform, ScrollView, Switch, View } from 'react-native';
+import { AppState, Image, Keyboard, Platform, ScrollView, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useKeepAwake } from 'expo-keep-awake';
-import { formatDuration, formatTime, messageOf, parseHeight, toDraft } from '@desk-flow/core';
+import { parseHeight, toDraft } from '@desk-flow/core';
 import type { FlowDraft, Snapshot } from '@desk-flow/core';
 import { useDeskFlow, useNotificationPermission } from '@desk-flow/react';
 import { notificationPermissions } from './src/notifications';
 import { controller } from './src/platform';
 import { FlowEditor } from './src/FlowEditor';
+import { FlowPlayer } from './src/FlowPlayer';
 import { Button, Card, Eyebrow, Input, SafeArea, Text } from './src/ui';
 import { SavedPositions } from './src/SavedPositions';
 import { ConnectDesk } from './src/ConnectDesk';
@@ -95,10 +96,9 @@ function Workspace({ state }: { state: Snapshot }) {
   const [view, setView] = useState<'desk' | 'flow'>('desk');
   const [draggingPosition, setDraggingPosition] = useState(false);
   const session = state.session;
-  const active = Boolean(session && session.phase !== 'complete');
+  const active = session !== null && session.phase !== 'complete';
   const selected = state.flows.find((item) => item.id === selectedId) ?? state.flows[0];
-  const flow = active ? session!.flow : selected;
-  const complete = session?.phase === 'complete' && session.flow.id === selected?.id;
+  const flow = active ? session.flow : selected;
   const canEdit = state.libraryReady && !active && !state.busy && !state.saving;
   const notifications = useNotificationPermission(notificationPermissions, state.foreground);
 
@@ -151,20 +151,19 @@ function Workspace({ state }: { state: Snapshot }) {
         {view === 'desk' ? (
           <DeskPanel state={state} active={active} setDraggingPosition={setDraggingPosition} />
         ) : (
-          <>
-            <View className="flex-row items-center justify-between gap-3">
-              <View className="flex-1">
-                <Eyebrow>Flow</Eyebrow>
-                <Text accessibilityRole="header" className="mt-1 text-2xl font-bold">
-                  {flow?.name ?? 'Your flows'}
+          <Card>
+            {!flow && (
+              <View className="flex-row items-center justify-between gap-2 px-4 pt-4">
+                <Text accessibilityRole="header" className="text-xl font-bold">
+                  Your flows
                 </Text>
+                <Button disabled={!canEdit} onPress={() => setEditing(toDraft())}>
+                  <Text>+ New flow</Text>
+                </Button>
               </View>
-              <Button variant="outline" disabled={!canEdit} onPress={() => setEditing(toDraft())}>
-                <Text>+ New</Text>
-              </Button>
-            </View>
+            )}
             {(notifications.showEnable || notifications.error) && (
-              <View className="items-start gap-1">
+              <View className="items-start gap-1 px-4 pt-3">
                 {notifications.showEnable && (
                   <Button
                     variant="outline"
@@ -181,156 +180,19 @@ function Workspace({ state }: { state: Snapshot }) {
                 )}
               </View>
             )}
-            {state.flows.length > 0 && (
-              <View className="flex-row flex-wrap gap-2">
-                {state.flows.map((item) => (
-                  <Button
-                    key={item.id}
-                    className="max-w-full"
-                    variant={flow?.id === item.id ? 'default' : 'outline'}
-                    disabled={active || !!state.busy}
-                    accessibilityState={{
-                      selected: flow?.id === item.id,
-                      disabled: active || !!state.busy,
-                    }}
-                    onPress={() => setSelectedId(item.id)}
-                  >
-                    <Text numberOfLines={1}>{item.name}</Text>
-                  </Button>
-                ))}
-              </View>
-            )}
             {flow ? (
-              <>
-                <Card className="items-center gap-3 bg-muted p-5">
-                  <Eyebrow className="text-center">
-                    {active
-                      ? `${session!.phase === 'positioning' ? 'Setting desk height' : session!.phase === 'paused' ? 'Paused' : 'In progress'} · Step ${session!.index + 1} of ${flow.steps.length}`
-                      : complete
-                        ? 'Flow complete'
-                        : 'Ready when you are'}
-                  </Eyebrow>
-                  <Text
-                    className="text-center text-5xl font-semibold"
-                    style={{ fontVariant: ['tabular-nums'] }}
-                    accessibilityLabel={`Time remaining: ${formatTime(active ? session!.remainingMs : complete ? 0 : flow.steps[0].durationSeconds * 1000)}`}
-                  >
-                    {formatTime(
-                      active ? session!.remainingMs : complete ? 0 : flow.steps[0].durationSeconds * 1000,
-                    )}
-                  </Text>
-                  <Text className="text-center text-sm text-subtle">
-                    {active
-                      ? flow.steps[session!.index].name
-                      : complete
-                        ? 'All steps finished'
-                        : `${formatDuration(flow.steps.reduce((sum, step) => sum + step.durationSeconds, 0))} total`}
-                  </Text>
-                  <View className="flex-row flex-wrap justify-center gap-2">
-                    {!active ? (
-                      <Button
-                        disabled={!state.device || !!state.busy || !state.foreground}
-                        onPress={() => void controller.startFlow(flow, { loop })}
-                      >
-                        <Text>{complete ? 'Run again' : 'Start flow'}</Text>
-                      </Button>
-                    ) : session!.phase === 'paused' ? (
-                      <Button
-                        disabled={!!state.busy || !state.device || !state.foreground}
-                        onPress={() => void controller.resume()}
-                      >
-                        <Text>Resume</Text>
-                      </Button>
-                    ) : (
-                      <Button onPress={controller.pause}>
-                        <Text>Pause</Text>
-                      </Button>
-                    )}
-                    {active && (
-                      <Button variant="outline" onPress={controller.endSession}>
-                        <Text>End</Text>
-                      </Button>
-                    )}
-                  </View>
-                  {active ? (
-                    session!.loop && (
-                      <Text className="text-center text-xs font-semibold text-subtle">
-                        Looping until you end the flow
-                      </Text>
-                    )
-                  ) : (
-                    <View className="flex-row items-center gap-2">
-                      <Text className="text-sm text-subtle">Loop flow</Text>
-                      <Switch accessibilityLabel="Loop flow" value={loop} onValueChange={setLoop} />
-                    </View>
-                  )}
-                  <Text className="text-center text-xs text-subtle">
-                    {state.simulated
-                      ? 'Simulator only. No physical movement.'
-                      : 'Keep the desk’s path clear. Locking or leaving the app pauses the flow.'}
-                  </Text>
-                </Card>
-                <Card className="gap-2 p-4">
-                  <View className="flex-row items-center justify-between gap-2">
-                    <Eyebrow>Flow steps</Eyebrow>
-                    <View className="flex-row gap-1">
-                      <Button
-                        variant="ghost"
-                        disabled={!canEdit}
-                        onPress={() => setEditing(toDraft(flow, state.presets))}
-                      >
-                        <Text>Edit</Text>
-                      </Button>
-                      <Button
-                        variant="danger"
-                        disabled={!canEdit}
-                        onPress={() =>
-                          Alert.alert('Delete flow?', `“${flow.name}” will be removed from this device.`, [
-                            { text: 'Cancel', style: 'cancel' },
-                            {
-                              text: 'Delete',
-                              style: 'destructive',
-                              onPress: () =>
-                                void controller
-                                  .deleteFlow(flow.id)
-                                  .catch((error) => Alert.alert('Could not delete', messageOf(error))),
-                            },
-                          ])
-                        }
-                      >
-                        <Text>Delete</Text>
-                      </Button>
-                    </View>
-                  </View>
-                  {flow.steps.map((step, index) => (
-                    <View
-                      key={step.id}
-                      className="flex-row items-center gap-3 border-t border-line pt-3 pb-1"
-                    >
-                      <View
-                        className={`h-8 w-8 items-center justify-center rounded-lg ${active && session!.index === index ? 'bg-soft-accent' : 'bg-muted'}`}
-                      >
-                        <Text
-                          className={`text-xs font-bold ${active && session!.index === index ? 'text-soft-ink' : 'text-subtle'}`}
-                        >
-                          {String(index + 1).padStart(2, '0')}
-                        </Text>
-                      </View>
-                      <View className="flex-1">
-                        <Text className="font-semibold">{step.name}</Text>
-                        <Text className="text-xs text-subtle">{formatDuration(step.durationSeconds)}</Text>
-                      </View>
-                      <View className="rounded-md bg-muted px-2 py-1">
-                        <Text className="text-xs font-bold">
-                          {step.heightCm === undefined ? 'Timer only' : `${step.heightCm} cm`}
-                        </Text>
-                      </View>
-                    </View>
-                  ))}
-                </Card>
-              </>
+              <FlowPlayer
+                flow={flow}
+                select={setSelectedId}
+                create={() => setEditing(toDraft())}
+                state={state}
+                loop={loop}
+                setLoop={setLoop}
+                canEdit={canEdit}
+                edit={() => setEditing(toDraft(flow, state.presets))}
+              />
             ) : (
-              <Card className="gap-2 p-4">
+              <View className="gap-2 p-4">
                 {state.loading ? (
                   <Text>Loading flows…</Text>
                 ) : state.libraryReady ? (
@@ -340,9 +202,9 @@ function Workspace({ state }: { state: Snapshot }) {
                     <Text>Retry loading flows</Text>
                   </Button>
                 )}
-              </Card>
+              </View>
             )}
-          </>
+          </Card>
         )}
       </ScrollView>
       {editing && (

@@ -190,5 +190,12 @@ export function formatTime(ms: number) {
   return `${minutes >= 60 ? `${Math.floor(minutes / 60)}:${part(minutes % 60)}` : part(minutes)}:${part(seconds % 60)}`;
 }
 export function formatDuration(seconds: number) {
-  return `${minutesText(seconds)} min`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const remainder = seconds % 60;
+  return (
+    [hours && `${hours} hr`, minutes && `${minutes} min`, remainder && `${remainder} sec`]
+      .filter(Boolean)
+      .join(' ') || '0 sec'
+  );
 }

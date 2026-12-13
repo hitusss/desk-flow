@@ -1,6 +1,43 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { deskKeyFor } from '@desk-flow/core';
-import type { Controller, Snapshot } from '@desk-flow/core';
+import { deskKeyFor, formatDuration, formatTime } from '@desk-flow/core';
+import type { Controller, Flow, Snapshot } from '@desk-flow/core';
+
+export function flowSummary(flow: Flow) {
+  const total = flow.steps.reduce((sum, item) => sum + item.durationSeconds, 0);
+  return `${flow.steps.length} ${flow.steps.length === 1 ? 'step' : 'steps'} · ${formatDuration(total)} total`;
+}
+
+export function flowPlayback(flow: Flow, state: Snapshot) {
+  const session = state.session?.flow.id === flow.id ? state.session : null;
+  const complete = session?.phase === 'complete';
+  const active = session !== null && !complete;
+  const stepIndex = active ? session.index : 0;
+  const step = flow.steps[stepIndex];
+  const duration = step.durationSeconds * 1000;
+  const remaining = session?.remainingMs ?? duration;
+  const label = {
+    complete: 'Flow complete',
+    positioning: 'Setting height',
+    paused: 'Paused',
+    running: `Step ${stepIndex + 1} of ${flow.steps.length}`,
+  }[session?.phase ?? 'running'];
+
+  return {
+    active,
+    complete,
+    paused: session?.phase === 'paused',
+    looping: active && session.loop,
+    canStart: !!state.device && !state.busy && state.foreground,
+    current: complete ? flow.steps.length : session?.index,
+    summary: flowSummary(flow),
+    countdown: {
+      label,
+      time: formatTime(remaining),
+      fraction: remaining / duration,
+      caption: complete ? 'All steps finished' : step.name,
+    },
+  };
+}
 
 export function useDeskFlow(controller: Controller) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);

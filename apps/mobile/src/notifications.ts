@@ -19,7 +19,6 @@ function notifications() {
         await api.setNotificationChannelAsync(channelId, {
           name: 'Flow steps',
           importance: api.AndroidImportance.HIGH,
-          sound: 'default',
         });
       }
       return api;

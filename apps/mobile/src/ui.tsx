@@ -66,7 +66,7 @@ export function Input({ className, ...props }: ComponentProps<typeof TextInput>)
         'min-h-11 min-w-0 rounded-lg border border-input-line bg-control px-3 py-2 text-base text-ink',
         className,
       )}
-      placeholderTextColorClassName="text-subtle"
+      placeholderTextColorClassName="accent-subtle"
       {...props}
     />
   );

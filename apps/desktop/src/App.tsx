@@ -1,25 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Tabs } from 'radix-ui';
-import {
-  ArrowDownUp,
-  Bell,
-  CircleAlert,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  RefreshCw,
-  Repeat2,
-  Square,
-  Timer,
-  Trash2,
-} from 'lucide-react';
-import { formatDuration, formatTime, messageOf, parseHeight, toDraft } from '@desk-flow/core';
+import { ArrowDownUp, Bell, CircleAlert, Plus, RefreshCw, Square, Timer } from 'lucide-react';
+import { messageOf, parseHeight, toDraft } from '@desk-flow/core';
 import type { FlowDraft, Snapshot } from '@desk-flow/core';
 import { useDeskFlow, useNotificationPermission } from '@desk-flow/react';
 import { notificationPermissions } from './notifications';
 import { controller, lifecycle } from './platform';
 import { FlowEditor } from './FlowEditor';
+import { FlowPlayer } from './FlowPlayer';
 import { Button, Card, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from './ui';
 import { SavedPositions } from './SavedPositions';
 import { ConnectDesk } from './ConnectDesk';
@@ -91,9 +79,8 @@ function Workspace({ state }: { state: Snapshot }) {
   const [deleteError, setDeleteError] = useState('');
   const selected = state.flows.find((flow) => flow.id === selectedId) ?? state.flows[0];
   const session = state.session;
-  const active = Boolean(session && session.phase !== 'complete');
-  const flow = active ? session!.flow : selected;
-  const completed = Boolean(session?.phase === 'complete' && session.flow.id === selected?.id);
+  const active = session !== null && session.phase !== 'complete';
+  const flow = active ? session.flow : selected;
   const canEdit = state.libraryReady && !active && !state.busy && !state.saving;
   const notifications = useNotificationPermission(notificationPermissions, state.foreground);
 
@@ -131,19 +118,16 @@ function Workspace({ state }: { state: Snapshot }) {
           </Tabs.Content>
           <Tabs.Content value="flow">
             <Card>
-              <div className="flex items-start justify-between gap-3 p-5 sm:px-6">
-                <div className="min-w-0">
-                  <p className="eyebrow mb-1 flex items-center gap-2">
-                    <Timer size={14} /> Flow
-                  </p>
-                  <h2 className="text-xl font-bold tracking-tight">{flow?.name ?? 'Your flows'}</h2>
+              {!flow && (
+                <div className="flex items-center justify-between gap-3 px-5 py-4 sm:px-6">
+                  <h2 className="text-xl font-bold tracking-tight">Your flows</h2>
+                  <Button disabled={!canEdit} onClick={() => setEditing(toDraft())}>
+                    <Plus /> New flow
+                  </Button>
                 </div>
-                <Button variant="outline" disabled={!canEdit} onClick={() => setEditing(toDraft())}>
-                  <Plus /> New flow
-                </Button>
-              </div>
+              )}
               {(notifications.showEnable || notifications.error) && (
-                <div className="space-y-2 px-5 pb-4 sm:px-6">
+                <div className="space-y-2 px-5 py-3 sm:px-6">
                   {notifications.showEnable && (
                     <Button
                       variant="ghost"
@@ -160,147 +144,21 @@ function Workspace({ state }: { state: Snapshot }) {
                   )}
                 </div>
               )}
-              {state.flows.length > 0 && (
-                <div className="flex flex-wrap gap-2 px-5 pb-4 sm:px-6" aria-label="Saved flows">
-                  {state.flows.map((item) => (
-                    <Button
-                      key={item.id}
-                      variant={flow?.id === item.id ? 'default' : 'outline'}
-                      className="min-h-8 max-w-full px-3 py-1"
-                      disabled={active || !!state.busy}
-                      aria-pressed={flow?.id === item.id}
-                      onClick={() => setSelectedId(item.id)}
-                    >
-                      {item.name}
-                    </Button>
-                  ))}
-                </div>
-              )}
               {flow ? (
-                <>
-                  <div className="mx-5 rounded-xl border border-line bg-timer p-5 text-center sm:mx-6">
-                    <p className="eyebrow">
-                      {active
-                        ? `${session!.phase === 'positioning' ? 'Setting desk height' : session!.phase === 'paused' ? 'Paused' : 'In progress'} · Step ${session!.index + 1} of ${flow.steps.length}`
-                        : completed
-                          ? 'Flow complete'
-                          : 'Ready when you are'}
-                    </p>
-                    <p
-                      aria-label="Time remaining"
-                      className="mt-1 font-mono text-5xl leading-tight font-semibold tracking-tight tabular-nums sm:text-6xl"
-                    >
-                      {formatTime(
-                        active ? session!.remainingMs : completed ? 0 : flow.steps[0].durationSeconds * 1000,
-                      )}
-                    </p>
-                    <p className="mt-1 text-sm font-medium text-subtle">
-                      {active
-                        ? flow.steps[session!.index].name
-                        : completed
-                          ? 'All steps finished'
-                          : `${formatDuration(flow.steps.reduce((sum, step) => sum + step.durationSeconds, 0))} total`}
-                    </p>
-                    <div className="mt-4 flex flex-wrap justify-center gap-2">
-                      {!active ? (
-                        <Button
-                          disabled={!state.device || !!state.busy || !state.foreground}
-                          onClick={() => void controller.startFlow(flow, { loop })}
-                        >
-                          <Play /> {completed ? 'Run again' : 'Start flow'}
-                        </Button>
-                      ) : session!.phase === 'paused' ? (
-                        <Button
-                          disabled={!!state.busy || !state.device || !state.foreground}
-                          onClick={() => void controller.resume()}
-                        >
-                          <Play /> Resume
-                        </Button>
-                      ) : (
-                        <Button onClick={controller.pause}>
-                          <Pause /> Pause
-                        </Button>
-                      )}
-                      {active && (
-                        <Button variant="outline" onClick={controller.endSession}>
-                          <Square /> End
-                        </Button>
-                      )}
-                    </div>
-                    {active ? (
-                      session!.loop && (
-                        <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-subtle">
-                          <Repeat2 size={15} aria-hidden /> Looping until you end the flow
-                        </p>
-                      )
-                    ) : (
-                      <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-sm text-subtle">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-accent"
-                          checked={loop}
-                          onChange={(event) => setLoop(event.target.checked)}
-                        />
-                        Loop flow
-                      </label>
-                    )}
-                    <p className="mt-3 text-xs text-subtle">
-                      {state.simulated
-                        ? 'Simulator only. No physical movement.'
-                        : 'Flows can move your desk even after you close the window. Keep its path clear.'}
-                    </p>
-                  </div>
-                  <div className="p-5 sm:px-6">
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                      <p className="eyebrow">Flow steps</p>
-                      <div className="flex gap-1">
-                        <Button
-                          variant="ghost"
-                          disabled={!canEdit}
-                          onClick={() => setEditing(toDraft(flow, state.presets))}
-                          aria-label="Edit flow"
-                        >
-                          <Pencil />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          disabled={!canEdit}
-                          onClick={() => {
-                            setDeleteError('');
-                            setDeleting(true);
-                          }}
-                          aria-label="Delete flow"
-                        >
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    </div>
-                    <ol className="divide-y divide-line">
-                      {flow.steps.map((step, index) => (
-                        <li
-                          key={step.id}
-                          className="flex items-center gap-3 py-2.5"
-                          aria-current={active && session!.index === index ? 'step' : undefined}
-                        >
-                          <span
-                            className={`flex size-8 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold ${active && session!.index === index ? 'bg-soft-accent text-soft-ink' : 'bg-muted text-subtle'}`}
-                          >
-                            {String(index + 1).padStart(2, '0')}
-                          </span>
-                          <span className="min-w-0 flex-1 text-sm font-semibold wrap-break-word">
-                            {step.name}
-                          </span>
-                          <span className="shrink-0 text-xs text-subtle">
-                            {formatDuration(step.durationSeconds)}
-                          </span>
-                          <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-xs font-semibold">
-                            {step.heightCm === undefined ? 'Timer only' : `${step.heightCm} cm`}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                </>
+                <FlowPlayer
+                  flow={flow}
+                  select={setSelectedId}
+                  create={() => setEditing(toDraft())}
+                  state={state}
+                  loop={loop}
+                  setLoop={setLoop}
+                  canEdit={canEdit}
+                  edit={() => setEditing(toDraft(flow, state.presets))}
+                  remove={() => {
+                    setDeleteError('');
+                    setDeleting(true);
+                  }}
+                />
               ) : (
                 <div className="mx-5 mb-5 rounded-xl border border-dashed border-line p-6 text-sm text-subtle">
                   {state.loading ? (
