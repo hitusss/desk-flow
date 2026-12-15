@@ -42,7 +42,7 @@ export function flowPlayback(flow: Flow, state: Snapshot) {
 export function useDeskFlow(controller: Controller) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   useEffect(() => {
-    void controller.load();
+    void controller.startup();
   }, [controller]);
   useEffect(() => {
     if (!state.device || state.simulated || !state.foreground) return;
@@ -81,7 +81,7 @@ export function deletionPrompt(target: 'all' | { deskKey: string; label: string 
   return {
     target,
     title: `${action}?`,
-    message: `This removes all flows and saved positions for ${scope} from this device. This can’t be undone.`,
+    message: `This removes flows, saved positions and automatic connection data for ${scope} from this device. This can’t be undone.`,
     action,
   };
 }

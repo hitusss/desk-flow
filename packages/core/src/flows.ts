@@ -23,15 +23,17 @@ const Presets = Schema.Array(PresetSchema).check(Schema.isMaxLength(500));
 const DeskFlowSchema = Schema.Struct({ deskKey: Schema.NonEmptyString, flow: FlowSchema });
 const DeskFlows = Schema.Array(DeskFlowSchema).check(Schema.isMaxLength(100));
 export const LIBRARY_STORAGE_KEY = 'desk-flow.library.v3';
-const Library = Schema.Struct({ version: Schema.Literal(3), flows: DeskFlows, presets: Presets });
+const Library = Schema.Struct({
+  version: Schema.Literal(3),
+  flows: DeskFlows,
+  presets: Presets,
+  lastBluetoothId: Schema.optionalKey(Schema.NonEmptyString),
+});
 
 export type Flow = typeof FlowSchema.Type;
 export type FlowStep = typeof StepSchema.Type;
 export type Preset = typeof PresetSchema.Type;
-export type LibraryData = {
-  flows: ReadonlyArray<typeof DeskFlowSchema.Type>;
-  presets: ReadonlyArray<Preset>;
-};
+export type LibraryData = Omit<typeof Library.Type, 'version'>;
 export type Storage = { read(): Promise<string | null>; write(value: string): Promise<void> };
 export type SavedDesk = { deskKey: string; flowCount: number; positionCount: number };
 
@@ -46,6 +48,7 @@ export function summarizeDesks(library: LibraryData): ReadonlyArray<SavedDesk> {
   }
   for (const { deskKey } of library.flows) desk(deskKey).flowCount++;
   for (const { deskKey } of library.presets) desk(deskKey).positionCount++;
+  if (library.lastBluetoothId) desk(`bluetooth:${library.lastBluetoothId}`);
   return [...desks.values()];
 }
 
@@ -80,20 +83,20 @@ export function validateFlow(flow: Flow): Flow {
 }
 
 export function decodeLibrary(raw: string): LibraryData {
-  const { flows, presets } = Schema.decodeUnknownSync(Library)(JSON.parse(raw));
+  const { version, flows, ...library } = Schema.decodeUnknownSync(Library)(JSON.parse(raw));
   if (
-    !unique(presets) ||
+    !unique(library.presets) ||
     !unique(flows.map(({ deskKey, flow }) => ({ id: JSON.stringify([deskKey, flow.id]) })))
   ) {
     throw new Error('Saved item IDs must be unique.');
   }
-  return { flows: flows.map(({ deskKey, flow }) => ({ deskKey, flow: validateFlow(flow) })), presets };
+  return { ...library, flows: flows.map(({ deskKey, flow }) => ({ deskKey, flow: validateFlow(flow) })) };
 }
 
-export function encodeLibrary({ flows, presets }: LibraryData) {
+export function encodeLibrary({ flows, presets, lastBluetoothId }: LibraryData) {
   if (flows.length > 100) throw new Error('You can save up to 100 flows.');
   if (presets.length > 500) throw new Error('You can save up to 500 positions.');
-  return JSON.stringify({ version: 3, flows, presets });
+  return JSON.stringify({ version: 3, flows, presets, lastBluetoothId });
 }
 
 export function validatePresetName(name: string) {

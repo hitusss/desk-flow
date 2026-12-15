@@ -295,7 +295,20 @@ export function createController(
     return { done, release: () => control.abort() };
   }
 
-  return {
+  let started = false;
+  const controller = {
+    async startup() {
+      if (started) return;
+      started = true;
+      await controller.load();
+      if (!ready() || link || snapshot.simulated || snapshot.found || !snapshot.libraryReady) return;
+      const known = snapshot.savedDesks.filter(({ deskKey }) => deskKey.startsWith('bluetooth:'));
+      const id = saved.lastBluetoothId ??
+        (known.length === 1 ? known[0].deskKey.slice('bluetooth:'.length) : null);
+      if (!id) return;
+      await controller.scan();
+      await controller.connect(id);
+    },
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -327,12 +340,15 @@ export function createController(
         throw new Error('End the flow before deleting saved data.');
       }
       if (snapshot.busy) throw new Error('Wait for the desk to be idle before deleting saved data.');
-      await commit((library) =>
-        Effect.succeed({
-          flows: target === 'all' ? [] : library.flows.filter((item) => item.deskKey !== target.deskKey),
-          presets: target === 'all' ? [] : library.presets.filter((item) => item.deskKey !== target.deskKey),
-        }),
-      );
+      await commit(({ flows, presets, lastBluetoothId }) => {
+        if (target === 'all') return Effect.succeed({ flows: [], presets: [] });
+        const keep = ({ deskKey }: { deskKey: string }) => deskKey !== target.deskKey;
+        return Effect.succeed({
+          ...(lastBluetoothId && target.deskKey !== `bluetooth:${lastBluetoothId}` ? { lastBluetoothId } : {}),
+          flows: flows.filter(keep),
+          presets: presets.filter(keep),
+        });
+      });
       if (snapshot.session?.phase === 'complete' && (target === 'all' || target.deskKey === deskKey())) {
         update({ session: null });
       }
@@ -457,6 +473,13 @@ export function createController(
           const position = yield* connection.read.pipe(
             Effect.onError(() => connection.close.pipe(Effect.ignore)),
           );
+          if (!snapshot.simulated && snapshot.libraryReady && saved.lastBluetoothId !== id) {
+            yield* io(() => commit((library) => Effect.succeed({ ...library, lastBluetoothId: id }))).pipe(
+              Effect.catch((error) =>
+                Effect.sync(() => showError(`Could not remember desk: ${messageOf(error)}`)),
+              ),
+            );
+          }
           link = connection;
           const key = deskKeyFor(device, snapshot.simulated);
           update({
@@ -549,6 +572,7 @@ export function createController(
       update({ foreground });
     },
   };
+  return controller;
 }
 
 export type Controller = ReturnType<typeof createController>;

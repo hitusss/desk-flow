@@ -33,6 +33,8 @@ For a quick test, enter `0.1` minutes per step. That's six seconds at each posit
 
 Desk Flow supports the LINAK Bluetooth Low Energy protocol used by the IKEA IDÅSEN. The app checks the controller's Bluetooth capabilities when connecting. A matching device name alone doesn't establish compatibility.
 
+On startup, Desk Flow scans once for the last Bluetooth desk you connected to. If you’re upgrading and have saved data for just one Bluetooth desk, it tries that desk. If the desk isn’t found, choose one from the scan results or scan again. Connecting never starts a flow or moves the desk. **Disconnect** keeps you disconnected until you choose a desk or restart the app. Deleting a desk’s data in **Settings** also forgets it for automatic connection.
+
 On each connection, Desk Flow reads the controller's stored base height when available. It uses that height for both the display and movement targets, with the IDÅSEN's **65 cm of travel**. For example, a 62.36 cm base gives a range of 62.36–127.36 cm. The upper endpoint is calculated, not read from the desk. If calibration is unavailable or invalid, the range defaults to **62–127 cm**. Saved heights stay in centimetres; check them before running a flow after calibration changes.
 
 Bluetooth requires a native app. After installing dependencies as above, choose a platform:

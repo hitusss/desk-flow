@@ -119,6 +119,53 @@ function waitForRunning(controller: Controller) {
   });
 }
 
+describe('automatic connection', () => {
+  test('remembers the last real desk without saved items and respects disconnect', async () => {
+    const storage = memoryStorage();
+    const first = fixture(storage).controller;
+    await first.startup();
+    expect(first.getSnapshot().found).toBeNull();
+    await connect(first);
+    await first.saveFlow(flow);
+    await first.disconnect();
+    await first.scan();
+    await first.connect('another');
+    await first.disconnect();
+    first.setSimulated(true);
+    await connect(first);
+
+    const { controller, moves } = fixture(storage);
+    await controller.startup();
+    expect(controller.getSnapshot()).toMatchObject({ device: { id: 'another' }, flows: [], session: null });
+    expect(moves).toEqual([]);
+    await controller.disconnect();
+    await controller.startup();
+    expect(controller.getSnapshot().device).toBeNull();
+  });
+
+  test('uses a single existing Bluetooth library and forgets it on deletion', async () => {
+    const storage = memoryStorage(JSON.stringify({
+      version: 3, flows: [{ deskKey: 'bluetooth:desk', flow }], presets: [],
+    }));
+    const { controller } = fixture(storage);
+    await controller.startup();
+    expect(controller.getSnapshot().flows).toEqual([flow]);
+    await controller.deleteSavedData({ deskKey: 'bluetooth:desk' });
+    const next = fixture(storage).controller;
+    await next.startup();
+    expect(next.getSnapshot()).toMatchObject({ found: null, device: null });
+  });
+
+  test('leaves nearby desks available for manual selection when the remembered desk is absent', async () => {
+    const storage = memoryStorage(JSON.stringify({ version: 3, flows: [], presets: [], lastBluetoothId: 'away' }));
+    const { controller } = fixture(storage);
+    await controller.startup();
+    expect(controller.getSnapshot()).toMatchObject({ device: null, busy: null, error: null });
+    await controller.connect('desk');
+    expect(controller.getSnapshot().device?.id).toBe('desk');
+  });
+});
+
 describe('flow library', () => {
   test('starts empty and requires a connected desk to save a flow', async () => {
     const { controller } = fixture();
