@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import * as Effect from 'effect/Effect';
-import { checkCancelled, createController, DeskAdapter, fromDraft, io, toDraft } from '../src';
+import * as Scope from 'effect/Scope';
+import { TestClock } from 'effect/testing';
+import { checkCancelled, createController, DeskAdapter, DeskError, fromDraft, toDraft } from '../src';
 import type { Controller, Flow, FlowEvent, Storage } from '../src';
 
 const flow: Flow = {
@@ -22,7 +24,12 @@ function memoryStorage(initial: string | null = null) {
   };
 }
 
+function testClock() {
+  return Effect.runSync(TestClock.make().pipe(Effect.provideService(Scope.Scope, Scope.makeUnsafe())));
+}
+
 function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
+  const clock = testClock();
   const moves: number[] = [];
   const events: FlowEvent[] = [];
   let heightCm = 72;
@@ -31,7 +38,7 @@ function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
   let failInitialRead = false;
   let release: (() => void) | null = null;
   let blocked: Promise<void> | null = null;
-  let error: Error | null = null;
+  let error: DeskError | null = null;
   const real = new DeskAdapter(
     Effect.succeed([
       { id: 'desk', name: 'Desk nearby' },
@@ -50,7 +57,7 @@ function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
           controls: () => ({
             read: Effect.suspend(() =>
               failInitialRead
-                ? Effect.fail(new Error('Cannot read desk height'))
+                ? Effect.fail(new DeskError({ operation: 'Test.read', message: 'Cannot read desk height' }))
                 : Effect.succeed({ heightCm, speedCmPerSecond }),
             ),
             isConnected: Effect.sync(() => connected),
@@ -58,7 +65,8 @@ function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
               Effect.gen(function* () {
                 yield* checkCancelled(signal);
                 moves.push(target);
-                if (blocked) yield* io(() => blocked!);
+                const gate = blocked;
+                if (gate) yield* Effect.promise(() => gate);
                 yield* checkCancelled(signal);
                 if (error) return yield* Effect.fail(error);
                 heightCm = target;
@@ -70,9 +78,15 @@ function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
       ),
   );
   return {
-    controller: createController(withSimulator ? { real, simulator: real } : { real }, storage, (event) => {
-      events.push(event);
-    }),
+    controller: createController(
+      withSimulator ? { real, simulator: real } : { real },
+      storage,
+      (event) => {
+        events.push(event);
+      },
+      clock,
+    ),
+    clock,
     moves,
     events,
     loseConnection: () => {
@@ -95,9 +109,19 @@ function fixture(storage: Storage = memoryStorage(), withSimulator = true) {
       blocked = null;
     },
     failMotion: (message: string) => {
-      error = new Error(message);
+      error = new DeskError({ operation: 'Test.moveTo', message });
     },
   };
+}
+
+async function passTime<A>(clock: TestClock.TestClock, pending: Promise<A> | undefined) {
+  let settled = false;
+  pending?.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  while (pending && !settled) await Effect.runPromise(clock.adjust('100 millis'));
+  return pending;
 }
 
 async function connect(controller: Controller) {
@@ -299,7 +323,7 @@ describe('flow library', () => {
 
   test('protects running and paused flows and keeps data visible if deletion fails', async () => {
     const storage = memoryStorage();
-    const { controller } = fixture(storage);
+    const { controller, clock } = fixture(storage);
     await controller.load();
     await connect(controller);
     await controller.saveFlow(flow);
@@ -307,7 +331,7 @@ describe('flow library', () => {
     await waitForRunning(controller);
     await expect(controller.deleteSavedData('all')).rejects.toThrow('End the flow');
     controller.pause();
-    await run;
+    await passTime(clock, run);
     await expect(controller.deleteSavedData({ deskKey: 'bluetooth:desk' })).rejects.toThrow('End the flow');
     controller.endSession();
     storage.write = async () => {
@@ -527,7 +551,7 @@ describe('hold to move', () => {
   }
 
   test('moves toward the active desk limit only while held and excludes other desk actions', async () => {
-    const { controller, moves, blockMotion, releaseMotion } = fixture();
+    const { controller, clock, moves, blockMotion, releaseMotion } = fixture();
     expect(controller.holdMove('up')).toBeUndefined();
     await connect(controller);
     blockMotion();
@@ -538,7 +562,7 @@ describe('hold to move', () => {
     await controller.moveTo(90);
     release?.();
     releaseMotion();
-    await waitForIdle(controller);
+    await passTime(clock, waitForIdle(controller));
     expect(controller.getSnapshot().position?.heightCm).toBe(72);
     expect(moves).toEqual([120]);
     controller.holdMove('down');
@@ -547,7 +571,7 @@ describe('hold to move', () => {
   });
 
   test('shows the final desk height after releasing a held move without a manual refresh', async () => {
-    const { controller, blockMotion, releaseMotion, physicallyMove } = fixture();
+    const { controller, clock, blockMotion, releaseMotion, physicallyMove } = fixture();
     await connect(controller);
     blockMotion();
     const release = controller.holdMove('up');
@@ -557,7 +581,7 @@ describe('hold to move', () => {
     });
     release?.();
     releaseMotion();
-    await waitForIdle(controller);
+    await passTime(clock, waitForIdle(controller));
     unsubscribe();
     expect(controller.getSnapshot().position).toEqual({ heightCm: 76.4, speedCmPerSecond: 0 });
   });
@@ -591,7 +615,7 @@ describe('hold to move', () => {
 
 describe('flow notifications', () => {
   test('notifies when the timer ends even if the next desk movement has not finished', async () => {
-    const { controller, events, blockMotion, releaseMotion } = fixture();
+    const { controller, clock, events, blockMotion, releaseMotion } = fixture();
     await connect(controller);
     const first = { id: 'timer', name: 'Timer only', durationSeconds: 1 };
     blockMotion();
@@ -606,7 +630,7 @@ describe('flow notifications', () => {
     });
     const run = controller.startFlow({ ...flow, steps: [first, flow.steps[1]] });
     expect(events).toEqual([]);
-    await positioning;
+    await passTime(clock, positioning);
     expect(controller.getSnapshot().session?.phase).toBe('positioning');
     expect(events).toEqual([
       {
@@ -621,14 +645,14 @@ describe('flow notifications', () => {
     controller.pause();
     releaseMotion();
     await run;
-    await controller.resume();
+    await passTime(clock, controller.resume());
     expect(events.map(({ type }) => type)).toEqual(['step-finished', 'flow-completed']);
   });
 });
 
 describe('desk control and flow runs', () => {
   test('loops back to the first step, preserves looping on resume, and ends without a completion alert', async () => {
-    const { controller, events, moves } = fixture();
+    const { controller, clock, events, moves } = fixture();
     await connect(controller);
     const looped = new Promise<void>((resolve) => {
       const stop = controller.subscribe(() => {
@@ -640,29 +664,29 @@ describe('desk control and flow runs', () => {
       });
     });
     const run = controller.startFlow(flow, { loop: true });
-    await looped;
+    await passTime(clock, looped);
     expect(moves).toEqual([75, 102, 75]);
     expect(events).toHaveLength(2);
     expect(events[1]).toMatchObject({ type: 'step-finished', nextStep: 1 });
     controller.pause();
-    await run;
+    await passTime(clock, run);
     const resumed = controller.resume();
     await waitForRunning(controller);
     expect(controller.getSnapshot().session?.loop).toBe(true);
     controller.endSession();
-    await resumed;
+    await passTime(clock, resumed);
     expect(controller.getSnapshot().session).toBeNull();
     expect(events.some(({ type }) => type === 'flow-completed')).toBe(false);
   });
   test('starts timer-only steps without a movement and still moves on later steps with a height', async () => {
-    const { controller, moves } = fixture();
+    const { controller, clock, moves } = fixture();
     await connect(controller);
     const first = { id: 'timer', name: 'Timer only', durationSeconds: 1 };
     const run = controller.startFlow({ ...flow, steps: [first, flow.steps[1]] });
     await waitForRunning(controller);
     expect(controller.getSnapshot().session).toMatchObject({ index: 0, phase: 'running' });
     expect(moves).toEqual([]);
-    await run;
+    await passTime(clock, run);
     expect(moves).toEqual([102]);
     expect(controller.getSnapshot().session?.phase).toBe('complete');
   });
@@ -692,7 +716,7 @@ describe('desk control and flow runs', () => {
   });
 
   test('starts the countdown only after positioning and runs every step in order', async () => {
-    const { controller, moves, blockMotion, releaseMotion } = fixture();
+    const { controller, clock, moves, blockMotion, releaseMotion } = fixture();
     await connect(controller);
     blockMotion();
     const run = controller.startFlow(flow);
@@ -700,18 +724,18 @@ describe('desk control and flow runs', () => {
     expect(controller.getSnapshot().session?.remainingMs).toBe(1000);
     await controller.moveTo(74);
     releaseMotion();
-    await run;
+    await passTime(clock, run);
     expect(moves).toEqual([75, 102]);
     expect(controller.getSnapshot().session).toMatchObject({ phase: 'complete', index: 1, remainingMs: 0 });
   });
 
   test('backgrounding pauses, foregrounding never resumes on its own', async () => {
-    const { controller, moves } = fixture();
+    const { controller, clock, moves } = fixture();
     await connect(controller);
     const firstRun = controller.startFlow(flow);
     await waitForRunning(controller);
     controller.setForeground(false);
-    await firstRun;
+    await passTime(clock, firstRun);
     expect(controller.getSnapshot().session).toMatchObject({ phase: 'paused', index: 0 });
     expect(controller.getSnapshot().session!.remainingMs).toBeGreaterThan(0);
     controller.setForeground(true);
@@ -719,7 +743,7 @@ describe('desk control and flow runs', () => {
     const resumed = controller.resume();
     await waitForRunning(controller);
     controller.endSession();
-    await resumed;
+    await passTime(clock, resumed);
     expect(moves).toEqual([75, 75]);
     expect(controller.getSnapshot().session).toBeNull();
   });

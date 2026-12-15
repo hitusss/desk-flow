@@ -1,9 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import * as Effect from 'effect/Effect';
-import { MoveCancelled } from '@desk-flow/core';
+import * as Fiber from 'effect/Fiber';
+import { TestClock } from 'effect/testing';
+import { DeskError, MoveCancelled } from '@desk-flow/core';
 import { createBluetoothAdapter } from '../src';
 import type { DeskController, GattCharacteristic } from '../src';
 import { decodePosition, encodeTarget, IDASEN, linakController } from '../src/idasen';
+
+const runTimed = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(effect);
+      yield* TestClock.adjust('1 minute');
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
 
 const inventory = [
   { ...IDASEN.position, readable: true, writable: false },
@@ -155,7 +166,7 @@ describe('LINAK base height calibration', () => {
   const response = Uint8Array.of(1, 3, 1, 0x5c, 0x18);
   const position = Uint8Array.of(0x3b, 0x03, 0, 0);
 
-  function calibratedDesk(reply: Uint8Array | Error, capability = panel) {
+  function calibratedDesk(reply: Uint8Array | DeskError, capability = panel) {
     const writes: [string, ReadonlyArray<number>, boolean][] = [];
     const adapter = createBluetoothAdapter({
       scan: () => Effect.succeed([]),
@@ -164,7 +175,7 @@ describe('LINAK base height calibration', () => {
           characteristics: [...inventory, capability],
           read: ({ id }) => {
             if (id === IDASEN.panel.id)
-              return reply instanceof Error ? Effect.fail(reply) : Effect.succeed(reply);
+              return reply instanceof DeskError ? Effect.fail(reply) : Effect.succeed(reply);
             return Effect.sync(() => (writes.some(([id]) => id === IDASEN.target.id) ? packet(72) : position));
           },
           write: ({ id }, bytes, preferResponse) =>
@@ -188,7 +199,7 @@ describe('LINAK base height calibration', () => {
     expect(other.profile.limits).toEqual({ min: 62, max: 127 });
     expect((await Effect.runPromise(other.link.read)).heightCm).toBe(70.27);
 
-    const move = (cm: number) => Effect.runPromise(link.moveTo(cm, new AbortController().signal, () => {}));
+    const move = (cm: number) => runTimed(link.moveTo(cm, new AbortController().signal, () => {}));
     await expect(move(62.35)).rejects.toThrow('between 62.36 and 127.36');
     await expect(move(127.37)).rejects.toThrow('between 62.36 and 127.36');
     expect(writes).toHaveLength(1);
@@ -207,7 +218,7 @@ describe('LINAK base height calibration', () => {
 
   test('falls back for failed, incomplete, unrelated, unset or implausible replies', async () => {
     for (const reply of [
-      new Error('Bluetooth operation timed out.'),
+      new DeskError({ operation: 'Test.read', message: 'Bluetooth operation timed out.' }),
       response.slice(0, 4),
       Uint8Array.of(1, 2, 1, 0x5c, 0x18),
       Uint8Array.of(1, 3, 0, 0x5c, 0x18),
@@ -247,14 +258,14 @@ describe('IDÅSEN Bluetooth protocol', () => {
   test('does not send writes when already at the target', async () => {
     const { adapter, writes } = fakeGatt([packet(72)]);
     const { link: desk } = await Effect.runPromise(adapter.connect('desk'));
-    await Effect.runPromise(desk.moveTo(72, new AbortController().signal, () => undefined));
+    await runTimed(desk.moveTo(72, new AbortController().signal, () => undefined));
     expect(writes).toEqual([]);
   });
 
   test('runs wakeup, repeats the same target until stopped in range, then stops explicitly', async () => {
     const { adapter, writes } = fakeGatt([packet(72), packet(79, 3), packet(80, 1), packet(80)]);
     const { link: desk } = await Effect.runPromise(adapter.connect('desk'));
-    await Effect.runPromise(desk.moveTo(80, new AbortController().signal, () => undefined));
+    await runTimed(desk.moveTo(80, new AbortController().signal, () => undefined));
     expect(writes.slice(0, 2)).toEqual([
       [IDASEN.command.id, [0xfe, 0]],
       [IDASEN.command.id, [0xff, 0]],
@@ -271,7 +282,7 @@ describe('IDÅSEN Bluetooth protocol', () => {
       if (id === IDASEN.target.id) cancel.abort();
     });
     const { link: desk } = await Effect.runPromise(adapter.connect('desk'));
-    await expect(Effect.runPromise(desk.moveTo(80, cancel.signal, () => undefined))).rejects.toBeInstanceOf(
+    await expect(runTimed(desk.moveTo(80, cancel.signal, () => undefined))).rejects.toBeInstanceOf(
       MoveCancelled,
     );
     expect(writes.slice(2)).toEqual([[IDASEN.target.id, [0x08, 0x07]], ...stopPackets]);
@@ -281,7 +292,7 @@ describe('IDÅSEN Bluetooth protocol', () => {
     const { adapter, writes } = fakeGatt([packet(72)]);
     const { link: desk } = await Effect.runPromise(adapter.connect('desk'));
     await expect(
-      Effect.runPromise(desk.moveTo(80, new AbortController().signal, () => undefined)),
+      runTimed(desk.moveTo(80, new AbortController().signal, () => undefined)),
     ).rejects.toThrow('stalled');
     expect(writes.slice(-2)).toEqual(stopPackets);
   });
@@ -290,7 +301,7 @@ describe('IDÅSEN Bluetooth protocol', () => {
     const { adapter, writes } = fakeGatt([packet(72), packet(71.5, -1)]);
     const { link: desk } = await Effect.runPromise(adapter.connect('desk'));
     await expect(
-      Effect.runPromise(desk.moveTo(80, new AbortController().signal, () => undefined)),
+      runTimed(desk.moveTo(80, new AbortController().signal, () => undefined)),
     ).rejects.toThrow('reversed direction');
     expect(writes.slice(2)).toEqual([[IDASEN.target.id, [0x08, 0x07]], ...stopPackets]);
   });
@@ -308,7 +319,9 @@ describe('IDÅSEN Bluetooth protocol', () => {
               attempted.push(id);
             }).pipe(
               Effect.flatMap(() =>
-                id === IDASEN.command.id ? Effect.fail(new Error('radio unavailable')) : Effect.void,
+                id === IDASEN.command.id
+                  ? Effect.fail(new DeskError({ operation: 'Test.write', message: 'radio unavailable' }))
+                  : Effect.void,
               ),
             ),
           close: Effect.void,

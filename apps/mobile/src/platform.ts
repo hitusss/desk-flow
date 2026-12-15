@@ -75,7 +75,7 @@ async function transaction<A>(ble: BleManager, operation: (id: string) => Promis
 
 const real = createBluetoothAdapter({
   scan: (services) =>
-    io(async () => {
+    io('Bluetooth.scan', async () => {
       const ble = await getManager();
       const found = new Map<string, Device>();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -100,7 +100,7 @@ const real = createBluetoothAdapter({
       return [...found.values()];
     }),
   connect: (id) =>
-    io(async () => {
+    io('Bluetooth.connect', async () => {
       const ble = await getManager();
       try {
         const device = await ble.connectToDevice(id, { timeout: 15_000 });
@@ -127,13 +127,13 @@ const real = createBluetoothAdapter({
         return {
           characteristics,
           read: (characteristic) =>
-            io(async () => {
+            io('Bluetooth.read', async () => {
               const result = await transaction(ble, (tx) => get(characteristic).read(tx));
               if (!result.value) throw new Error('No position data from the desk.');
               return toByteArray(result.value);
             }),
           write: (characteristic, data, preferResponse) =>
-            io(async () => {
+            io('Bluetooth.write', async () => {
               const item = get(characteristic);
               const bytes = fromByteArray(Uint8Array.from(data));
               if (item.isWritableWithResponse && (preferResponse || !item.isWritableWithoutResponse)) {
@@ -142,8 +142,8 @@ const real = createBluetoothAdapter({
                 await transaction(ble, (tx) => item.writeWithoutResponse(bytes, tx));
               } else throw new Error('The desk characteristic is not writable.');
             }),
-          isConnected: io(() => device.isConnected()),
-          close: io(async () => {
+          isConnected: io('Bluetooth.isConnected', () => device.isConnected()),
+          close: io('Bluetooth.disconnect', async () => {
             if (await device.isConnected()) await device.cancelConnection();
           }),
         };

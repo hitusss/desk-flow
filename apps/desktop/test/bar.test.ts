@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createController, encodeLibrary } from '@desk-flow/core';
+import { createController } from '@desk-flow/core';
 import { createSimulator } from '@desk-flow/controllers/simulator';
 import { createBar } from '../src/bar';
 import { buttonLabel, decode } from '../../omarchy/hitusss.desk-flow/Model.mjs';
@@ -42,7 +42,8 @@ test('publishes the widget model without device keys or flow definitions; labels
 
 test('a saved height outside the current calibration does not invalidate the widget', async () => {
   const { controller, state } = await fixture(
-    encodeLibrary({
+    JSON.stringify({
+      version: 3,
       flows: [],
       presets: [{ id: 'old', deskKey: 'simulator:sim', name: 'Old minimum', heightCm: 61.64 }],
     }),

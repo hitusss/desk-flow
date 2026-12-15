@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import * as Effect from 'effect/Effect';
-import { DeskAdapter } from '../src';
+import { DeskAdapter, DeskError } from '../src';
 import type { DeskLimits } from '../src';
 
-function fixture(readLimits: Effect.Effect<DeskLimits, Error>, defaultLimits?: DeskLimits) {
+function fixture(readLimits: Effect.Effect<DeskLimits, DeskError>, defaultLimits?: DeskLimits) {
   const events: string[] = [];
   const adapter = new DeskAdapter(Effect.succeed([]), () =>
     Effect.succeed({
@@ -57,7 +57,8 @@ test('invalid readings use the same validated fallback for the profile and contr
 
 test('without valid defaults a failed read closes the desk before controls become available', async () => {
   for (const fallback of [undefined, { min: 120, max: 60 }]) {
-    const { connect, events } = fixture(Effect.fail(new Error('Cannot read limits')), fallback);
+    const failure = new DeskError({ operation: 'Test.readLimits', message: 'Cannot read limits' });
+    const { connect, events } = fixture(Effect.fail(failure), fallback);
     await expect(connect()).rejects.toThrow('Cannot read limits');
     expect(events).toEqual(['read limits', 'close']);
   }

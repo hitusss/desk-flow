@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createController } from '@desk-flow/core';
+import { createController, nativeSleepClock } from '@desk-flow/core';
 import { createSimulator } from '@desk-flow/controllers/simulator';
 import { desktopLifecycle } from '../src/lifecycle';
 
@@ -9,10 +9,10 @@ async function fixture() {
     { real: createSimulator() },
     { read: async () => null, write: async () => {} },
     undefined,
-    async (ms) => {
+    nativeSleepClock(async (ms) => {
       delays.push(ms);
       await Bun.sleep(ms);
-    },
+    }),
   );
   await controller.scan();
   await controller.connect('sim');

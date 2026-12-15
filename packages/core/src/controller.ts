@@ -1,8 +1,12 @@
 import * as Clock from 'effect/Clock';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
-import { attempt, checkCancelled, io, messageOf, MoveCancelled, withinLimits } from './desk';
+import * as Result from 'effect/Result';
+import * as Schedule from 'effect/Schedule';
+import { checkCancelled, monotonicMillis, withinLimits } from './desk';
 import type { DeskAdapter, DeskLink, DeskProfile, Device, Position } from './desk';
+import { ActionUnavailable, InvalidInput, messageOf, storageIo, TimerInterrupted } from './errors';
+import type { DeskError, MoveCancelled, StorageError } from './errors';
 import { decodeLibrary, encodeLibrary, nextId, summarizeDesks, validatePresetName, validateFlow } from './flows';
 import type { LibraryData, Preset, Flow, SavedDesk, Storage } from './flows';
 import type { FlowEvent } from './flow-events';
@@ -34,6 +38,21 @@ export type Snapshot = {
   error: string | null;
 };
 
+type ControllerError =
+  | DeskError
+  | MoveCancelled
+  | StorageError
+  | InvalidInput
+  | ActionUnavailable
+  | TimerInterrupted;
+
+const countdownTicks = Schedule.spaced('200 millis').pipe(
+  Schedule.setInputType<number>(),
+  Schedule.modifyDelay(({ input, duration }) =>
+    Effect.succeed(Duration.millis(Math.min(input, Duration.toMillis(duration)))),
+  ),
+);
+
 export const deskKeyFor = (device: Device, simulated: boolean) =>
   `${simulated ? 'simulator' : 'bluetooth'}:${device.id}`;
 
@@ -41,8 +60,11 @@ export function createController(
   adapters: { real: DeskAdapter; simulator?: DeskAdapter },
   storage: Storage,
   onFlowEvent?: (event: FlowEvent) => void | Promise<void>,
-  delay?: (ms: number) => Promise<void>,
+  clock: Clock.Clock = Effect.runSync(Clock.clockWith(Effect.succeed)),
 ) {
+  const run = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.runPromise(Effect.provideService(effect, Clock.Clock, clock));
+  const nowMillis = () => Number(clock.monotonicTimeNanosUnsafe()) / 1_000_000;
   let adapter = adapters.real;
   let link: DeskLink | null = null;
   let cancel: AbortController | null = null;
@@ -96,24 +118,15 @@ export function createController(
     });
   }
 
-  async function deskTask(busy: Busy, effect: Effect.Effect<void, Error>) {
+  function deskTask(busy: Busy, task: Effect.Effect<void, ControllerError>) {
     update({ busy, error: null });
-    try {
-      // A native clock keeps both flow ticks and the adapter's movement keep-alives
-      // independent of browser timer throttling when the desktop window is hidden.
-      if (delay) {
-        effect = Effect.updateService(effect, Clock.Clock, (clock) => {
-          const native: Clock.Clock = Object.create(clock);
-          native.sleep = (duration) => Effect.promise(() => delay(Math.ceil(Duration.toMillis(duration))));
-          return native;
-        });
-      }
-      await Effect.runPromise(effect);
-    } catch (error) {
-      if (!(error instanceof MoveCancelled)) showError(error);
-    } finally {
-      update({ busy: null });
-    }
+    return run(
+      task.pipe(
+        Effect.catchTag('MoveCancelled', () => Effect.void),
+        Effect.catch((error) => Effect.sync(() => showError(error))),
+        Effect.ensuring(Effect.sync(() => update({ busy: null }))),
+      ),
+    );
   }
 
   const deskKey = () => snapshot.device && deskKeyFor(snapshot.device, snapshot.simulated);
@@ -126,34 +139,107 @@ export function createController(
     presets: visiblePresets(),
   });
 
-  async function commit(change: (library: LibraryData) => Effect.Effect<LibraryData, Error>) {
-    if (!snapshot.libraryReady) throw new Error('Saved data could not be loaded. Retry loading it first.');
-    if (snapshot.saving) throw new Error('A save is already in progress.');
+  const commitChange = Effect.fn('Controller.commit')(function* (
+    change: (library: LibraryData) => Effect.Effect<LibraryData, ControllerError>,
+  ) {
+    if (!snapshot.libraryReady)
+      return yield* new ActionUnavailable({ message: 'Saved data could not be loaded. Retry loading it first.' });
+    if (snapshot.saving) return yield* new ActionUnavailable({ message: 'A save is already in progress.' });
     update({ saving: true });
-    try {
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          const next = yield* change(saved);
-          yield* io(() => storage.write(encodeLibrary(next)));
-          saved = next;
-          update(libraryView());
-        }),
-      );
-    } finally {
-      update({ saving: false });
-    }
-  }
+    yield* Effect.gen(function* () {
+      const next = yield* change(saved);
+      const encoded = yield* encodeLibrary(next);
+      yield* storageIo('Library.write', () => storage.write(encoded));
+      saved = next;
+      update(libraryView());
+    }).pipe(Effect.ensuring(Effect.sync(() => update({ saving: false }))));
+  });
+  const commit = (change: (library: LibraryData) => Effect.Effect<LibraryData, ControllerError>) =>
+    run(commitChange(change));
 
   function pauseSession(useDeadline: boolean) {
     const session = snapshot.session;
     if (!session || session.phase === 'complete' || session.phase === 'paused') return;
     cancel?.abort();
     const remainingMs =
-      !useDeadline || deadline === null ? session.remainingMs : Math.max(0, deadline - performance.now());
+      !useDeadline || deadline === null ? session.remainingMs : Math.max(0, deadline - nowMillis());
     deadline = null;
     update({ session: { ...session, phase: 'paused', remainingMs } });
   }
   const pause = () => pauseSession(true);
+
+  const countdown = Effect.fn('Controller.countdown')(function* (
+    desk: DeskLink,
+    signal: AbortSignal,
+    active: Session,
+  ) {
+    const startedAt = yield* monotonicMillis;
+    const endsAt = startedAt + active.remainingMs;
+    deadline = endsAt;
+    let tickAt = startedAt;
+    let lastRead = startedAt;
+    const interrupted = Effect.suspend(() => {
+      pauseSession(false);
+      return Effect.fail(new TimerInterrupted());
+    });
+    const tick = Effect.gen(function* () {
+      const now = yield* monotonicMillis;
+      if (now - tickAt > 2000 && !signal.aborted) return yield* interrupted;
+      liveness(signal);
+      yield* checkCancelled(signal);
+      let left = Math.max(0, endsAt - now);
+      if (left > 0 && now - lastRead >= 2000) {
+        updatePosition(yield* desk.read);
+        lastRead = yield* monotonicMillis;
+        if (lastRead - tickAt > 2000 && !signal.aborted) return yield* interrupted;
+        yield* checkCancelled(signal);
+        left = Math.max(0, endsAt - lastRead);
+      }
+      if (left > 0) update({ session: { ...active, phase: 'running', remainingMs: left } });
+      tickAt = yield* monotonicMillis;
+      return left;
+    });
+    yield* tick.pipe(Effect.repeat({ schedule: countdownTicks, while: (left) => left > 0 }));
+    deadline = null;
+  });
+
+  const runSession = Effect.fn('Controller.runSession')(function* (
+    desk: DeskLink,
+    signal: AbortSignal,
+    session: Session,
+  ) {
+    let remainingMs = session.remainingMs;
+    let index = session.index;
+    while (true) {
+      liveness(signal);
+      yield* checkCancelled(signal);
+      const step = session.flow.steps[index];
+      const active: Session = { ...session, index, remainingMs, phase: 'running' };
+      if (step.heightCm !== undefined) {
+        update({ session: { ...active, phase: 'positioning' } });
+        yield* desk.moveTo(step.heightCm, signal, updatePosition);
+        yield* checkCancelled(signal);
+      }
+      yield* countdown(desk, signal, active);
+      const nextIndex = index + 1 < session.flow.steps.length ? index + 1 : session.loop ? 0 : null;
+      if (nextIndex === null) break;
+      const next = session.flow.steps[nextIndex];
+      emitFlowEvent({
+        type: 'step-finished',
+        flowName: session.flow.name,
+        stepName: step.name,
+        nextStepName: next.name,
+        nextStep: nextIndex + 1,
+        totalSteps: session.flow.steps.length,
+      });
+      index = nextIndex;
+      remainingMs = next.durationSeconds * 1000;
+    }
+    update({
+      session: { ...session, index: session.flow.steps.length - 1, remainingMs: 0, phase: 'complete' },
+    });
+    emitFlowEvent({ type: 'flow-completed', flowName: session.flow.name });
+  });
 
   function launch(session: Session) {
     if (!ready() || !link) return;
@@ -163,64 +249,7 @@ export function createController(
     update({ session });
     return deskTask(
       'session',
-      Effect.gen(function* () {
-        let remainingMs = session.remainingMs;
-        let index = session.index;
-        while (true) {
-          liveness(control.signal);
-          yield* checkCancelled(control.signal);
-          const step = session.flow.steps[index];
-          const active: Session = { ...session, index, remainingMs, phase: 'running' };
-          if (step.heightCm !== undefined) {
-            update({ session: { ...active, phase: 'positioning' } });
-            yield* desk.moveTo(step.heightCm, control.signal, updatePosition);
-            yield* checkCancelled(control.signal);
-          }
-          deadline = performance.now() + remainingMs;
-          let left = remainingMs;
-          let lastRead = performance.now();
-          while (left > 0) {
-            update({ session: { ...active, phase: 'running', remainingMs: left } });
-            const tickAt = performance.now();
-            yield* Effect.sleep(Math.min(200, left));
-            if (performance.now() - tickAt > 2000 && !control.signal.aborted) {
-              pauseSession(false);
-              return yield* Effect.fail(new Error('The timer was interrupted. Resume when you’re ready.'));
-            }
-            liveness(control.signal);
-            yield* checkCancelled(control.signal);
-            left = Math.max(0, deadline - performance.now());
-            if (left > 0 && performance.now() - lastRead >= 2000) {
-              updatePosition(yield* desk.read);
-              lastRead = performance.now();
-              if (lastRead - tickAt > 2000 && !control.signal.aborted) {
-                pauseSession(false);
-                return yield* Effect.fail(new Error('The timer was interrupted. Resume when you’re ready.'));
-              }
-              yield* checkCancelled(control.signal);
-              left = Math.max(0, deadline - performance.now());
-            }
-          }
-          deadline = null;
-          const nextIndex = index + 1 < session.flow.steps.length ? index + 1 : session.loop ? 0 : null;
-          if (nextIndex === null) break;
-          const next = session.flow.steps[nextIndex];
-          emitFlowEvent({
-            type: 'step-finished',
-            flowName: session.flow.name,
-            stepName: step.name,
-            nextStepName: next.name,
-            nextStep: nextIndex + 1,
-            totalSteps: session.flow.steps.length,
-          });
-          index = nextIndex;
-          remainingMs = next.durationSeconds * 1000;
-        }
-        update({
-          session: { ...session, index: session.flow.steps.length - 1, remainingMs: 0, phase: 'complete' },
-        });
-        emitFlowEvent({ type: 'flow-completed', flowName: session.flow.name });
-      }).pipe(
+      runSession(desk, control.signal, session).pipe(
         Effect.onError(() => Effect.sync(pause)),
         Effect.ensuring(
           Effect.sync(() => {
@@ -250,16 +279,13 @@ export function createController(
     return true;
   }
 
-  function refreshAfterStop(desk: DeskLink) {
-    return Effect.gen(function* () {
-      for (let attempt = 0; attempt < 5; attempt++) {
-        yield* Effect.sleep('100 millis');
-        const position = yield* desk.read;
-        updatePosition(position);
-        if (position.speedCmPerSecond === 0) return;
-      }
-    });
-  }
+  const refreshAfterStop = Effect.fn('Controller.refreshAfterStop')(function* (desk: DeskLink) {
+    yield* desk.read.pipe(
+      Effect.tap((position) => Effect.sync(() => updatePosition(position))),
+      Effect.delay('100 millis'),
+      Effect.repeat({ times: 4, until: (position) => position.speedCmPerSecond === 0 }),
+    );
+  });
 
   function startManualMove(heightCm: number) {
     const desk = link;
@@ -279,7 +305,7 @@ export function createController(
             ? refreshAfterStop(desk).pipe(
                 Effect.catch((error) =>
                   Effect.sync(() =>
-                    showError(`Could not read the height after stopping: ${messageOf(error)}`),
+                    showError(`Could not read the height after stopping: ${error.message}`),
                   ),
                 ),
               )
@@ -320,20 +346,19 @@ export function createController(
     async load() {
       if (snapshot.loading || snapshot.libraryReady) return;
       update({ loading: true, error: null });
-      try {
-        saved = await Effect.runPromise(
-          io(() => storage.read()).pipe(
-            Effect.flatMap((raw) =>
-              raw === null ? Effect.succeed(saved) : attempt(() => decodeLibrary(raw)),
-            ),
+      await run(
+        storageIo('Library.read', () => storage.read()).pipe(
+          Effect.flatMap((raw) => (raw === null ? Effect.succeed(saved) : decodeLibrary(raw))),
+          Effect.tap((library) =>
+            Effect.sync(() => {
+              saved = library;
+              update({ ...libraryView(), libraryReady: true });
+            }),
           ),
-        );
-        update({ ...libraryView(), libraryReady: true });
-      } catch (error) {
-        showError(`Could not load saved data: ${messageOf(error)}`);
-      } finally {
-        update({ loading: false });
-      }
+          Effect.catch((error) => Effect.sync(() => showError(`Could not load saved data: ${error.message}`))),
+          Effect.ensuring(Effect.sync(() => update({ loading: false }))),
+        ),
+      );
     },
     async deleteSavedData(target: 'all' | { deskKey: string }) {
       if (snapshot.session && snapshot.session.phase !== 'complete') {
@@ -357,8 +382,7 @@ export function createController(
       const key = deskKey();
       if (!key) throw new Error('Connect a desk before saving a flow.');
       return commit((library) =>
-        attempt(() => {
-          const valid = validateFlow(flow);
+        validateFlow(flow).pipe(Effect.map((valid) => {
           const matches = (entry: LibraryData['flows'][number]) =>
             entry.deskKey === key && entry.flow.id === valid.id;
           const item = { deskKey: key, flow: valid };
@@ -366,7 +390,7 @@ export function createController(
             ? library.flows.map((entry) => (matches(entry) ? item : entry))
             : [...library.flows, item];
           return { ...library, flows };
-        }),
+        })),
       );
     },
     async deleteFlow(id: string) {
@@ -392,33 +416,33 @@ export function createController(
       ) {
         throw new Error('Connect a desk and wait for it to stop before saving a position.');
       }
-      const valid = validatePresetName(name);
-      if (visiblePresets().some((preset) => preset.name.toLowerCase() === valid.toLowerCase())) {
-        throw new Error('A position with that name already exists for this desk.');
-      }
-      update({ busy: 'reading' });
-      try {
-        await commit((library) =>
-          Effect.gen(function* () {
-            const position = yield* desk.read;
-            updatePosition(position);
-            if (position.speedCmPerSecond !== 0 || !withinLimits(position.heightCm, limits)) {
-              return yield* Effect.fail(
-                new Error('Wait for the desk to stop at a valid height before saving.'),
-              );
-            }
-            return {
-              ...library,
-              presets: [
-                ...library.presets,
-                { id: nextId(), deskKey: key, name: valid, heightCm: position.heightCm },
-              ],
-            };
-          }),
-        );
-      } finally {
-        update({ busy: null });
-      }
+      await run(
+        Effect.gen(function* () {
+          const valid = yield* validatePresetName(name);
+          if (visiblePresets().some((preset) => preset.name.toLowerCase() === valid.toLowerCase())) {
+            return yield* new InvalidInput({ message: 'A position with that name already exists for this desk.' });
+          }
+          update({ busy: 'reading' });
+          yield* commitChange((library) =>
+            Effect.gen(function* () {
+              const position = yield* desk.read;
+              updatePosition(position);
+              if (position.speedCmPerSecond !== 0 || !withinLimits(position.heightCm, limits)) {
+                return yield* new InvalidInput({
+                  message: 'Wait for the desk to stop at a valid height before saving.',
+                });
+              }
+              return {
+                ...library,
+                presets: [
+                  ...library.presets,
+                  { id: nextId(), deskKey: key, name: valid, heightCm: position.heightCm },
+                ],
+              };
+            }),
+          ).pipe(Effect.ensuring(Effect.sync(() => update({ busy: null }))));
+        }),
+      );
     },
     async reorderPosition(id: string, targetId: string) {
       const key = deskKey();
@@ -474,9 +498,9 @@ export function createController(
             Effect.onError(() => connection.close.pipe(Effect.ignore)),
           );
           if (!snapshot.simulated && snapshot.libraryReady && saved.lastBluetoothId !== id) {
-            yield* io(() => commit((library) => Effect.succeed({ ...library, lastBluetoothId: id }))).pipe(
+            yield* commitChange((library) => Effect.succeed({ ...library, lastBluetoothId: id })).pipe(
               Effect.catch((error) =>
-                Effect.sync(() => showError(`Could not remember desk: ${messageOf(error)}`)),
+                Effect.sync(() => showError(`Could not remember desk: ${error.message}`)),
               ),
             );
           }
@@ -503,7 +527,7 @@ export function createController(
       const desk = link;
       if (!ready() || !desk?.isConnected) return;
       // Only ask the OS for connection status while the desk is idle.
-      const connected = await Effect.runPromise(
+      const connected = await run(
         desk.isConnected.pipe(Effect.match({ onFailure: () => true, onSuccess: (connected) => connected })),
       );
       if (connected || desk !== link || !ready()) return;
@@ -529,13 +553,12 @@ export function createController(
     },
     startFlow(flow: Flow, { loop = false }: { loop?: boolean } = {}) {
       if (snapshot.session && snapshot.session.phase !== 'complete') return;
-      let validated: Flow;
-      try {
-        validated = validateFlow(flow);
-      } catch (error) {
-        showError(error);
+      const result = Effect.runSync(Effect.result(validateFlow(flow)));
+      if (Result.isFailure(result)) {
+        showError(result.failure);
         return;
       }
+      const validated = result.success;
       if (!canRun(validated)) return;
       return launch({
         flow: validated,

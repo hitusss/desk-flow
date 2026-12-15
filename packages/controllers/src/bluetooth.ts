@@ -1,30 +1,30 @@
 import * as Effect from 'effect/Effect';
-import { attempt, DeskAdapter } from '@desk-flow/core';
-import type { DeskControls, DeskLimits, Device } from '@desk-flow/core';
+import { attempt, DeskAdapter, DeskError } from '@desk-flow/core';
+import type { DeskControls, DeskLimits, DeskSession, Device } from '@desk-flow/core';
 import { linakController } from './idasen';
 
 export type GattCharacteristic = { service: string; id: string };
 export type GattCapability = GattCharacteristic & { readable: boolean; writable: boolean };
 export type GattConnection = {
   characteristics: ReadonlyArray<GattCapability>;
-  read(characteristic: GattCharacteristic): Effect.Effect<Uint8Array, Error>;
+  read(characteristic: GattCharacteristic): Effect.Effect<Uint8Array, DeskError>;
   write(
     characteristic: GattCharacteristic,
     bytes: ReadonlyArray<number>,
     preferResponse: boolean,
-  ): Effect.Effect<void, Error>;
-  close: Effect.Effect<void, Error>;
-  isConnected?: Effect.Effect<boolean, Error>;
+  ): Effect.Effect<void, DeskError>;
+  close: Effect.Effect<void, DeskError>;
+  isConnected?: Effect.Effect<boolean, DeskError>;
 };
 export type BluetoothTransport = {
-  scan(services: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<Device>, Error>;
-  connect(id: string): Effect.Effect<GattConnection, Error>;
+  scan(services: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<Device>, DeskError>;
+  connect(id: string): Effect.Effect<GattConnection, DeskError>;
 };
 export type DeskController = {
   advertisements: ReadonlyArray<string>;
   matches(characteristics: GattConnection['characteristics']): boolean;
   controller: string;
-  readLimits(gatt: GattConnection): Effect.Effect<DeskLimits, Error>;
+  readLimits(gatt: GattConnection): Effect.Effect<DeskLimits, DeskError>;
   defaultLimits?: DeskLimits;
   controls(gatt: GattConnection, limits: DeskLimits): DeskControls;
 };
@@ -49,19 +49,17 @@ export function createBluetoothAdapter(
   controllers: ReadonlyArray<DeskController> = supportedControllers,
 ): DeskAdapter {
   const services = [...new Set(controllers.flatMap((controller) => controller.advertisements))];
-  return new DeskAdapter(services.length ? transport.scan(services) : Effect.succeed([]), (id) =>
-    Effect.gen(function* () {
+  const open = Effect.fn('Bluetooth.open')(function* (id: string) {
       const gatt = yield* transport.connect(id);
       const matches = controllers.filter((controller) => controller.matches(gatt.characteristics));
       if (matches.length !== 1) {
         yield* gatt.close.pipe(Effect.ignore);
-        return yield* Effect.fail(
-          new Error(
-            matches.length
-              ? 'This desk matches more than one supported controller.'
-              : 'This desk does not expose a supported Bluetooth controller.',
-          ),
-        );
+        return yield* new DeskError({
+          operation: 'Bluetooth.open',
+          message: matches.length
+            ? 'This desk matches more than one supported controller.'
+            : 'This desk does not expose a supported Bluetooth controller.',
+        });
       }
       const selected = matches[0];
       const reportedModel = gatt.characteristics.find(
@@ -72,11 +70,11 @@ export function createBluetoothAdapter(
       );
       const model = reportedModel
         ? yield* gatt.read(reportedModel).pipe(
-            Effect.flatMap((bytes) => attempt(() => decodeModel(bytes))),
+            Effect.flatMap((bytes) => attempt('Bluetooth.decodeModel', () => decodeModel(bytes))),
             Effect.orElseSucceed(() => undefined),
           )
         : undefined;
-      return {
+      const session: DeskSession = {
         controller: selected.controller,
         model: model || undefined,
         readLimits: selected.readLimits(gatt),
@@ -84,6 +82,7 @@ export function createBluetoothAdapter(
         controls: (limits: DeskLimits) => selected.controls(gatt, limits),
         close: gatt.close,
       };
-    }),
-  );
+      return session;
+  });
+  return new DeskAdapter(services.length ? transport.scan(services) : Effect.succeed([]), open);
 }

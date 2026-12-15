@@ -1,39 +1,68 @@
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import * as SchemaIssue from 'effect/SchemaIssue';
 
 import { withinLimits } from './desk';
 import type { DeskLimits } from './desk';
+import { InvalidInput, StorageError } from './errors';
 
-const Name = Schema.Trimmed.check(Schema.isBetweenLength(1, 80));
+const name = (message: string) => Schema.Trimmed.check(Schema.isBetweenLength(1, 80, { message }));
 const Id = Schema.String.check(Schema.isBetweenLength(1, 100));
-const Height = Schema.Finite.check(Schema.isGreaterThan(0));
-const StepSchema = Schema.Struct({
+const Height = Schema.Number.check(
+  Schema.isFinite({ message: 'enter a positive height in centimeters.' }),
+  Schema.isGreaterThan(0, { message: 'enter a positive height in centimeters.' }),
+);
+const durationMessage = 'enter a duration from 1 to 86,400 seconds.';
+const uniqueBy = <A>(key: (value: A) => string, message: string) =>
+  Schema.makeFilter((values: ReadonlyArray<A>) => new Set(values.map(key)).size === values.length, { message });
+
+export const FlowStep = Schema.Struct({
   id: Id,
-  name: Name,
-  durationSeconds: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400 })),
+  name: name('enter a name (1–80 characters).'),
+  durationSeconds: Schema.Number.check(
+    Schema.isInt({ message: durationMessage }),
+    Schema.isBetween({ minimum: 1, maximum: 86_400 }, { message: durationMessage }),
+  ),
   heightCm: Schema.optionalKey(Height),
   presetId: Schema.optionalKey(Id),
 });
-const FlowSchema = Schema.Struct({
+export interface FlowStep extends Schema.Schema.Type<typeof FlowStep> {}
+
+const distinctSteps = 'A flow needs 1–50 distinct steps.';
+export const Flow = Schema.Struct({
   id: Id,
-  name: Name,
-  steps: Schema.Array(StepSchema).check(Schema.isBetweenLength(1, 50)),
+  name: name('Enter a flow name (1–80 characters).'),
+  steps: Schema.Array(FlowStep).check(
+    Schema.isBetweenLength(1, 50, { message: distinctSteps }),
+    uniqueBy((step: FlowStep) => step.id, distinctSteps),
+  ),
 });
-const PresetSchema = Schema.Struct({ id: Id, deskKey: Schema.NonEmptyString, name: Name, heightCm: Height });
-const Presets = Schema.Array(PresetSchema).check(Schema.isMaxLength(500));
-const DeskFlowSchema = Schema.Struct({ deskKey: Schema.NonEmptyString, flow: FlowSchema });
-const DeskFlows = Schema.Array(DeskFlowSchema).check(Schema.isMaxLength(100));
-export const LIBRARY_STORAGE_KEY = 'desk-flow.library.v3';
-const Library = Schema.Struct({
-  version: Schema.Literal(3),
-  flows: DeskFlows,
-  presets: Presets,
+export interface Flow extends Schema.Schema.Type<typeof Flow> {}
+
+const PresetName = name('Enter a position name (1–80 characters).');
+export const Preset = Schema.Struct({ id: Id, deskKey: Schema.NonEmptyString, name: PresetName, heightCm: Height });
+export interface Preset extends Schema.Schema.Type<typeof Preset> {}
+
+export const DeskFlow = Schema.Struct({ deskKey: Schema.NonEmptyString, flow: Flow });
+export interface DeskFlow extends Schema.Schema.Type<typeof DeskFlow> {}
+
+const uniqueIds = 'Saved item IDs must be unique.';
+export const LibraryData = Schema.Struct({
+  flows: Schema.Array(DeskFlow).check(
+    Schema.isMaxLength(100, { message: 'You can save up to 100 flows.' }),
+    uniqueBy(({ deskKey, flow }: DeskFlow) => JSON.stringify([deskKey, flow.id]), uniqueIds),
+  ),
+  presets: Schema.Array(Preset).check(
+    Schema.isMaxLength(500, { message: 'You can save up to 500 positions.' }),
+    uniqueBy((preset: Preset) => preset.id, uniqueIds),
+  ),
   lastBluetoothId: Schema.optionalKey(Schema.NonEmptyString),
 });
+export interface LibraryData extends Schema.Schema.Type<typeof LibraryData> {}
 
-export type Flow = typeof FlowSchema.Type;
-export type FlowStep = typeof StepSchema.Type;
-export type Preset = typeof PresetSchema.Type;
-export type LibraryData = Omit<typeof Library.Type, 'version'>;
+export const LIBRARY_STORAGE_KEY = 'desk-flow.library.v3';
+const StoredLibrary = Schema.fromJsonString(Schema.Struct({ version: Schema.Literal(3), ...LibraryData.fields }));
+
 export type Storage = { read(): Promise<string | null>; write(value: string): Promise<void> };
 export type SavedDesk = { deskKey: string; flowCount: number; positionCount: number };
 
@@ -52,58 +81,48 @@ export function summarizeDesks(library: LibraryData): ReadonlyArray<SavedDesk> {
   return [...desks.values()];
 }
 
-const unique = (values: ReadonlyArray<{ id: string }>) =>
-  new Set(values.map(({ id }) => id)).size === values.length;
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+function issueMessage(issue: SchemaIssue.Issue) {
+  const [first] = formatIssue(issue).issues;
+  if (!first) return 'Invalid value.';
+  const [field, index] = first.path ?? [];
+  const stepIndex = typeof index === 'object' ? index.key : index;
+  return field === 'steps' && typeof stepIndex === 'number' && (first.path?.length ?? 0) > 2
+    ? `Step ${stepIndex + 1}: ${first.message}`
+    : first.message;
+}
+const invalidInput = Effect.mapError(
+  (issue: SchemaIssue.Issue) => new InvalidInput({ message: issueMessage(issue) }),
+);
 
-export function validateFlow(flow: Flow): Flow {
-  const normalized = {
+export const validateFlow = Effect.fn('Flows.validateFlow')(function* (flow: Flow) {
+  return yield* Flow.makeEffect({
     ...flow,
     name: flow.name.trim(),
     steps: flow.steps.map((step) => ({ ...step, name: step.name.trim() })),
-  };
-  if (!normalized.name || normalized.name.length > 80)
-    throw new Error('Enter a flow name (1–80 characters).');
-  if (normalized.steps.length < 1 || normalized.steps.length > 50 || !unique(normalized.steps)) {
-    throw new Error('A flow needs 1–50 distinct steps.');
-  }
-  for (const [index, step] of normalized.steps.entries()) {
-    const label = `Step ${index + 1}`;
-    if (!step.name || step.name.length > 80) throw new Error(`${label}: enter a name (1–80 characters).`);
-    if (
-      !Number.isInteger(step.durationSeconds) ||
-      step.durationSeconds < 1 ||
-      step.durationSeconds > 86_400
-    ) {
-      throw new Error(`${label}: enter a duration from 1 to 86,400 seconds.`);
-    }
-    if (step.heightCm !== undefined && !Schema.is(Height)(step.heightCm))
-      throw new Error(`${label}: enter a positive height in centimeters.`);
-  }
-  return Schema.decodeUnknownSync(FlowSchema)(normalized);
-}
+  }).pipe(invalidInput);
+});
 
-export function decodeLibrary(raw: string): LibraryData {
-  const { version, flows, ...library } = Schema.decodeUnknownSync(Library)(JSON.parse(raw));
-  if (
-    !unique(library.presets) ||
-    !unique(flows.map(({ deskKey, flow }) => ({ id: JSON.stringify([deskKey, flow.id]) })))
-  ) {
-    throw new Error('Saved item IDs must be unique.');
-  }
-  return { ...library, flows: flows.map(({ deskKey, flow }) => ({ deskKey, flow: validateFlow(flow) })) };
-}
+export const validatePresetName = Effect.fn('Flows.validatePresetName')(function* (presetName: string) {
+  return yield* PresetName.makeEffect(presetName.trim()).pipe(invalidInput);
+});
 
-export function encodeLibrary({ flows, presets, lastBluetoothId }: LibraryData) {
-  if (flows.length > 100) throw new Error('You can save up to 100 flows.');
-  if (presets.length > 500) throw new Error('You can save up to 500 positions.');
-  return JSON.stringify({ version: 3, flows, presets, lastBluetoothId });
-}
+export const decodeLibrary = Effect.fn('Library.decode')(function* (raw: string) {
+  const { version: _version, ...library }: typeof StoredLibrary.Type = yield* Schema.decodeUnknownEffect(
+    StoredLibrary,
+  )(raw).pipe(
+    Effect.mapError(
+      (cause) => new StorageError({ operation: 'Library.decode', message: issueMessage(cause.issue), cause }),
+    ),
+  );
+  return library satisfies LibraryData;
+});
 
-export function validatePresetName(name: string) {
-  const trimmed = name.trim();
-  if (!Schema.is(Name)(trimmed)) throw new Error('Enter a position name (1–80 characters).');
-  return trimmed;
-}
+export const encodeLibrary = Effect.fn('Library.encode')(function* (library: LibraryData) {
+  return yield* Schema.encodeEffect(StoredLibrary)({ version: 3, ...library }).pipe(
+    Effect.mapError((cause) => new InvalidInput({ message: issueMessage(cause.issue) })),
+  );
+});
 
 let sequence = 0;
 export const nextId = () =>
@@ -162,27 +181,26 @@ export const toDraft = (flow?: Flow, presets: ReadonlyArray<Preset> = []): FlowD
         })),
       }
     : { id: nextId(), name: '', steps: [newStep()] };
-export const fromDraft = (draft: FlowDraft, limits: DeskLimits | undefined): Flow =>
-  validateFlow({
+export const fromDraft = (draft: FlowDraft, limits: DeskLimits | undefined): Flow => ({
     ...draft,
     steps: draft.steps.map(({ id, name, minutes, height }, index) => {
       const durationSeconds = parseMinutes(minutes);
       if (!Number.isInteger(durationSeconds) || durationSeconds < 1)
-        throw new Error(
-          `Step ${index + 1}: enter a duration in minutes (at least 1 second, up to 1,440 min).`,
-        );
+        throw new InvalidInput({
+          message: `Step ${index + 1}: enter a duration in minutes (at least 1 second, up to 1,440 min).`,
+        });
       const step = { id, name, durationSeconds };
       if (height.kind === 'none') return step;
       if (height.kind === 'custom' && !height.text.trim()) {
-        throw new Error(`Step ${index + 1}: enter a custom height or choose No change.`);
+        throw new InvalidInput({ message: `Step ${index + 1}: enter a custom height or choose No change.` });
       }
       const heightCm = height.kind === 'preset' ? height.heightCm : parseHeight(height.text);
       if (limits && !withinLimits(heightCm, limits))
-        throw new Error(`Step ${index + 1}: set a height from ${limits.min} to ${limits.max} cm.`);
+        throw new InvalidInput({ message: `Step ${index + 1}: set a height from ${limits.min} to ${limits.max} cm.` });
       // The picked height stays fixed even if the preset is later removed.
       return height.kind === 'preset' ? { ...step, heightCm, presetId: height.id } : { ...step, heightCm };
     }),
-  });
+});
 export const parseHeight = (text: string) =>
   /^\d+(?:[.,]\d{1,2})?$/.test(text.trim()) ? Number(text.trim().replace(',', '.')) : NaN;
 

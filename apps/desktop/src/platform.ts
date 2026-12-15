@@ -3,7 +3,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { createBar } from './bar';
 import { desktopLifecycle } from './lifecycle';
-import { createController, io, LIBRARY_STORAGE_KEY } from '@desk-flow/core';
+import { createController, io, LIBRARY_STORAGE_KEY, nativeSleepClock } from '@desk-flow/core';
 import { createBluetoothAdapter } from '@desk-flow/controllers';
 import { createSimulator } from '@desk-flow/controllers/simulator';
 import type { GattCapability } from '@desk-flow/controllers';
@@ -12,22 +12,22 @@ import { notifyFlow } from './notifications';
 
 const real = createBluetoothAdapter({
   scan: (services) =>
-    io(() =>
+    io('Bluetooth.scan', () =>
       isTauri()
         ? invoke<Device[]>('ble_scan', { services })
         : Promise.reject(new Error('Bluetooth needs the installed desktop app.')),
     ),
   connect: (id) =>
-    io(async () => {
+    io('Bluetooth.connect', async () => {
       const characteristics = await invoke<GattCapability[]>('ble_connect', { id });
       return {
         characteristics,
         read: ({ id, service }) =>
-          io(async () => Uint8Array.from(await invoke<number[]>('ble_read', { id, service }))),
+          io('Bluetooth.read', async () => Uint8Array.from(await invoke<number[]>('ble_read', { id, service }))),
         write: (characteristic, bytes, preferResponse) =>
-          io(() => invoke('ble_write', { ...characteristic, bytes, preferResponse })),
-        isConnected: io(() => invoke<boolean>('ble_is_connected')),
-        close: io(() => invoke('ble_disconnect')),
+          io('Bluetooth.write', () => invoke('ble_write', { ...characteristic, bytes, preferResponse })),
+        isConnected: io('Bluetooth.isConnected', () => invoke<boolean>('ble_is_connected')),
+        close: io('Bluetooth.disconnect', () => invoke('ble_disconnect')),
       };
     }),
 });
@@ -39,7 +39,7 @@ export const controller = createController(
     write: async (value) => localStorage.setItem(LIBRARY_STORAGE_KEY, value),
   },
   notifyFlow,
-  isTauri() ? (ms) => invoke<void>('desk_delay', { ms }) : undefined,
+  isTauri() ? nativeSleepClock((ms) => invoke<void>('desk_delay', { ms })) : undefined,
 );
 
 export const lifecycle = desktopLifecycle(
