@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import { Settings as SettingsIcon, Trash2 } from 'lucide-react';
 import { Dialog as Primitive } from 'radix-ui';
 import { messageOf } from '@desk-flow/core';
 import type { Snapshot } from '@desk-flow/core';
 import { deletionPrompt, savedDataSettings } from '@desk-flow/react';
 import { controller } from './platform';
+import { StartupSettings } from './StartupSettings';
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from './ui';
 
 export function Settings({ state }: { state: Snapshot }) {
@@ -18,8 +20,10 @@ export function Settings({ state }: { state: Snapshot }) {
       <DialogContent>
         <DialogTitle className="text-xl font-bold">Settings</DialogTitle>
         <DialogDescription className="mt-1 text-sm text-subtle">
-          Manage flows and saved positions on this device. Deleting data won’t unpair a desk.
+          {isTauri() ? 'Manage startup and saved data on this device.' : 'Manage saved data on this device.'}
+          {' Deleting data won’t unpair a desk.'}
         </DialogDescription>
+        {isTauri() && <StartupSettings />}
         <SavedData state={state} />
       </DialogContent>
     </Dialog>

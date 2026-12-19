@@ -60,6 +60,10 @@ On mobile, use a physical device and a native development build. Expo Go doesn't
 - **Pause** preserves the remaining time. **Resume** returns the desk to the step's target height, if set, before continuing. **End** exits the flow and restores manual control.
 - Enable flow notifications for step changes and completion alerts.
 
+## Desktop startup
+
+In the installed desktop app, open **Settings → Startup** and enable **Launch Desk Flow at login**. You can also enable **Start in the system tray** to keep the window hidden at login (in the menu bar on macOS). To open it, choose **Show Desk Flow** from the tray menu or launch the app normally. Both options are off by default.
+
 ## Managing saved data
 
 To reorder saved positions, drag the handle on the left of a position up or down. The order saves automatically for that desk and appears in the bar widget.

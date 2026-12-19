@@ -235,6 +235,7 @@ async fn ble_disconnect(state: State<'_, BleState>) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 mod bar;
+mod startup;
 mod tray;
 
 #[tauri::command]
@@ -247,19 +248,36 @@ async fn bar_start(_app: tauri::AppHandle) -> Result<bool, String> {
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            tray::show(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !startup::silent_login(app, args) {
+                tray::show(app);
+            }
         }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(startup::LOGIN_ARG)
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            if let Err(error) = tray::install(app) {
-                eprintln!("Could not set up Desk Flow tray: {error}");
+            let tray_ready = match tray::install(app) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("Could not set up Desk Flow tray: {error}");
+                    false
+                }
+            };
+            if !tray_ready || !startup::silent_login(app.handle(), std::env::args_os()) {
+                tray::show(app.handle());
             }
             Ok(())
         })
         .manage(BleState::default())
         .invoke_handler(tauri::generate_handler![
             bar_start,
+            startup::startup_settings,
+            startup::set_auto_start,
+            startup::set_start_in_tray,
             tray::desk_delay,
             tray::quit_ready,
             ble_scan,
