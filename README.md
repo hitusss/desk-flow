@@ -6,7 +6,7 @@ A flow is a sequence of timed **steps**. Each step can use a saved position, mov
 
 ## Try it without a desk
 
-The browser simulator needs no Bluetooth hardware or native build tools. From the repository root, using [Bun](https://bun.sh/) 1.4.5 and Node.js 24:
+The browser simulator needs no Bluetooth hardware or native build tools. Install [Bun](https://bun.sh/) and [Node.js](https://nodejs.org/); CI uses Bun 1.4.5 and Node.js 24. From the repository root:
 
 ```sh
 bun install --frozen-lockfile
@@ -35,13 +35,13 @@ Desk Flow supports the LINAK Bluetooth Low Energy protocol used by the IKEA IDÅ
 
 On startup, Desk Flow scans once for the last Bluetooth desk you connected to. If you’re upgrading and have saved data for just one Bluetooth desk, it tries that desk. If the desk isn’t found, choose one from the scan results or scan again. Connecting never starts a flow or moves the desk. **Disconnect** keeps you disconnected until you choose a desk or restart the app. Deleting a desk’s data in **Settings** also forgets it for automatic connection.
 
-On each connection, Desk Flow reads the controller's stored base height when available. It uses that height for both the display and movement targets, with the IDÅSEN's **65 cm of travel**. For example, a 62.36 cm base gives a range of 62.36–127.36 cm. The upper endpoint is calculated, not read from the desk. If calibration is unavailable or invalid, the range defaults to **62–127 cm**. Saved heights stay in centimetres; check them before running a flow after calibration changes.
+On each connection, Desk Flow reads the controller's stored base height when available. It uses that height for both the display and movement targets, with the IDÅSEN's **65 cm of travel**. For example, a 62.36 cm base gives a range of 62.36–127.36 cm. The upper endpoint is calculated, not read from the desk, and the app does not discover configured stops. If calibration is unavailable or invalid, the range defaults to **62–127 cm**. Saved heights stay in centimetres; check them before running a flow after calibration changes. See the [height calibration notes](docs/linak-height-limits.md) for details.
 
 Bluetooth requires a native app. After installing dependencies as above, choose a platform:
 
 | Platform | Setup | Run from the repository root |
 | --- | --- | --- |
-| Desktop | Install Rust and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) | `bun run dev:desktop` |
+| Desktop | Install Rust and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux, also install D-Bus development headers (`libdbus-1-dev` on Ubuntu). | `bun run dev:desktop` |
 | Android | Set up [Android Studio and the Android SDK](https://docs.expo.dev/get-started/set-up-your-environment/) | `bun run --filter @desk-flow/mobile android --device` |
 | iOS | Set up [Xcode on macOS](https://docs.expo.dev/get-started/set-up-your-environment/) | `bun run --filter @desk-flow/mobile ios --device` |
 
@@ -55,14 +55,20 @@ On mobile, use a physical device and a native development build. Expo Go doesn't
 
 ## Running flows
 
-- **Windows, macOS and Linux:** Close the window to keep Desk Flow running in the system tray (menu bar on macOS). Flows can still move the desk while the window is closed. Use **Show Desk Flow** or launch the app again to reopen it. The tray menu also lets you stop the desk and pause a flow, or **Quit Desk Flow** to disconnect and exit.
-- **Browser and mobile:** Backgrounding pauses the flow; returning doesn't restart it automatically.
+- **Windows, macOS and Linux:** Close the window to keep Desk Flow running in the system tray (menu bar on macOS). Flows can still move the desk while the window is closed. Choose **Show Desk Flow** or launch the app again to reopen it. Use **Stop desk and pause flow** to interrupt movement, or **Quit Desk Flow** to disconnect and exit.
+- **Browser and mobile:** Switching away from the browser tab, leaving the mobile app, or locking the phone pauses the flow. Choose **Resume** when you return.
 - **Pause** preserves the remaining time. **Resume** returns the desk to the step's target height, if set, before continuing. **End** exits the flow and restores manual control.
-- Enable flow notifications for step changes and completion alerts.
+- In the native apps, choose **Enable flow notifications** for step changes and completion alerts.
 
-## Desktop startup
+## Install the desktop app and launch it at login
 
-In the installed desktop app, open **Settings → Startup** and enable **Launch Desk Flow at login**. You can also enable **Start in the system tray** to keep the window hidden at login (in the menu bar on macOS). To open it, choose **Show Desk Flow** from the tray menu or launch the app normally. Both options are off by default.
+With the desktop prerequisites installed, build a release bundle from the repository root:
+
+```sh
+bun run --filter @desk-flow/desktop tauri build
+```
+
+Install the bundle for your platform from `apps/desktop/src-tauri/target/release/bundle/`. In the installed app, open **Settings → Startup** and enable **Launch Desk Flow at login**. Then, if you want the window hidden at login, enable **Start in the system tray**. Both options are off by default. Launching the app yourself still opens the window.
 
 ## Managing saved data
 
@@ -103,14 +109,14 @@ The [Tauri desktop app](apps/desktop) and [Expo mobile app](apps/mobile) share t
 
 Every desk adapter must supply `readLimits` for the connected desk. `DeskAdapter.connect` runs it on every connection before creating movement controls. A controller can declare `defaultLimits` for failed or invalid readings. If neither source provides a valid range in centimetres (`0 < min < max`, both finite), the adapter closes the connection. The profile and controls use the same resolved limits.
 
-Run the workspace checks and the separate Rust check used by [CI](.github/workflows/check.yml) on Linux, macOS and Windows:
+[CI](.github/workflows/check.yml) runs the workspace checks on Linux and the separate Rust check on Linux, macOS, and Windows:
 
 ```sh
 bun run check  # Type checks, tests, Vite build, and Expo exports
 cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
-The Rust check requires the desktop prerequisites. To run the shared package and desktop widget tests, use `bun run test`.
+The Rust check requires the desktop prerequisites above. To run just the TypeScript tests, use `bun run test`.
 
 ## License
 
